@@ -2,23 +2,38 @@ import asyncio
 
 import aiohttp
 
+from exceptions import HttpError, NetworkError, TimeoutError
+
 
 class AsyncCrawler:
     def __init__(self, max_concurrent: int = 10):
         self.max_concurrent = max_concurrent
         self._session: aiohttp.ClientSession | None = None
         self._semaphore = asyncio.Semaphore(max_concurrent)
+        self._timeout = aiohttp.ClientTimeout(connect=10, total=30)
 
     async def _get_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
-            self._session = aiohttp.ClientSession()
+            connector = aiohttp.TCPConnector(limit=self.max_concurrent)
+            self._session = aiohttp.ClientSession(
+                timeout=self._timeout,
+                connector=connector,
+            )
         return self._session
 
     async def fetch_url(self, url: str) -> str:
         async with self._semaphore:
             session = await self._get_session()
-            async with session.get(url) as response:
-                return await response.text()
+            try:
+                async with session.get(url) as response:
+                    response.raise_for_status()
+                    return await response.text()
+            except aiohttp.ClientResponseError as exc:
+                raise HttpError(f"HTTP error for {url}: {exc}") from exc
+            except TimeoutError as exc:
+                raise TimeoutError(f"Timeout for {url}: {exc}") from exc
+            except aiohttp.ClientError as exc:
+                raise NetworkError(f"Network error for {url}: {exc}") from exc
 
     async def fetch_urls(self, urls: list[str]) -> dict[str, str]:
         tasks = [self.fetch_url(url) for url in urls]
