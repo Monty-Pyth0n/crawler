@@ -2,7 +2,8 @@ import asyncio
 
 import aiohttp
 
-from exceptions import HttpError, NetworkError, TimeoutError
+from .exceptions import HttpError, NetworkError, TimeoutError
+from .logging import logger
 
 
 class AsyncCrawler:
@@ -24,15 +25,24 @@ class AsyncCrawler:
     async def fetch_url(self, url: str) -> str:
         async with self._semaphore:
             session = await self._get_session()
+            logger.info(f"Starting download: {url}")
             try:
                 async with session.get(url) as response:
                     response.raise_for_status()
-                    return await response.text()
+                    text = await response.text()
+                    logger.info(f"Download completed: {url}")
+                    return text
             except aiohttp.ClientResponseError as exc:
+                logger.error(f"HTTP error for {url}: {type(exc).__name__}")
                 raise HttpError(f"HTTP error for {url}: {exc}") from exc
-            except TimeoutError as exc:
+            
+            # Starting with Python 3.11, `asyncio.TimeoutError` was converted 
+            # to an alias of the built-in `TimeoutError` class 
+            except TimeoutError as exc: 
+                logger.error(f"Timeout for {url}: {type(exc).__name__}")
                 raise TimeoutError(f"Timeout for {url}: {exc}") from exc
             except aiohttp.ClientError as exc:
+                logger.error(f"Network error for {url}: {type(exc).__name__}")
                 raise NetworkError(f"Network error for {url}: {exc}") from exc
 
     async def fetch_urls(self, urls: list[str]) -> dict[str, str]:
