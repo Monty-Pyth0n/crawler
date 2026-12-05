@@ -35,10 +35,10 @@ class AsyncCrawler:
             except aiohttp.ClientResponseError as exc:
                 logger.error(f"HTTP error for {url}: {type(exc).__name__}")
                 raise HttpError(f"HTTP error for {url}: {exc}") from exc
-            
-            # Starting with Python 3.11, `asyncio.TimeoutError` was converted 
-            # to an alias of the built-in `TimeoutError` class 
-            except TimeoutError as exc: 
+
+            # Starting with Python 3.11, `asyncio.TimeoutError` was converted
+            # to an alias of the built-in `TimeoutError` class
+            except TimeoutError as exc:
                 logger.error(f"Timeout for {url}: {type(exc).__name__}")
                 raise TimeoutError(f"Timeout for {url}: {exc}") from exc
             except aiohttp.ClientError as exc:
@@ -50,10 +50,10 @@ class AsyncCrawler:
         results = await asyncio.gather(*tasks, return_exceptions=True)
         return {
             url: result
-            for url, result in zip(urls, results)
+            for url, result in zip(urls, results, strict=False)
             if not isinstance(result, BaseException)
         }
 
-    async def close(self):
+    async def close(self) -> None:
         if self._session is not None and not self._session.closed:
             await self._session.close()
