@@ -39,7 +39,7 @@ async def download_parallel(crawler: AsyncCrawler, urls: list[str]
     return results
 
 
-async def main():
+async def main() -> None:
 
     print("===============================")
     print("Basic Asynchronous HTTP Client")
