@@ -3,7 +3,7 @@ import asyncio
 import aiohttp
 
 from .exceptions import HttpError, NetworkError, TimeoutError
-from .logging import logger
+from .logger import logger
 
 
 class AsyncCrawler:
