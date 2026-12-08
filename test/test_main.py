@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from src.exceptions import HttpError, TimeoutError
+from src.exceptions import CrawlerTimeoutError, HttpError
 from src.models import AsyncCrawler
 
 
@@ -88,7 +88,7 @@ class _MockGetTimeout(_MockGet):
         super().__init__(None)
 
     async def __aenter__(self):
-        raise TimeoutError()
+        raise asyncio.TimeoutError()
 
     async def __aexit__(self, *args):
         return None
@@ -102,7 +102,7 @@ def test_fetch_url_timeout():
             session = _MockSession(None)
             session.get = lambda url: _MockGetTimeout()
             with patch.object(crawler, "_get_session", return_value=session):
-                with pytest.raises(TimeoutError):
+                with pytest.raises(CrawlerTimeoutError):
                     await crawler.fetch_url("https://example.com/slow")
         finally:
             await crawler.close()
