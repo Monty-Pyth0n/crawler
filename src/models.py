@@ -2,7 +2,7 @@ import asyncio
 
 import aiohttp
 
-from .exceptions import HttpError, NetworkError, TimeoutError
+from .exceptions import CrawlerTimeoutError, HttpError, NetworkError
 from .logger import logger
 
 
@@ -11,7 +11,11 @@ class AsyncCrawler:
         self.max_concurrent = max_concurrent
         self._session: aiohttp.ClientSession | None = None
         self._semaphore = asyncio.Semaphore(max_concurrent)
-        self._timeout = aiohttp.ClientTimeout(connect=10, total=30)
+        self._timeout = aiohttp.ClientTimeout(
+            connect=10,
+            sock_read=10,
+            total=30,
+        )
 
     async def _get_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
@@ -35,12 +39,9 @@ class AsyncCrawler:
             except aiohttp.ClientResponseError as exc:
                 logger.error(f"HTTP error for {url}: {type(exc).__name__}")
                 raise HttpError(f"HTTP error for {url}: {exc}") from exc
-
-            # Starting with Python 3.11, `asyncio.TimeoutError` was converted
-            # to an alias of the built-in `TimeoutError` class
-            except TimeoutError as exc:
+            except asyncio.TimeoutError as exc:
                 logger.error(f"Timeout for {url}: {type(exc).__name__}")
-                raise TimeoutError(f"Timeout for {url}: {exc}") from exc
+                raise CrawlerTimeoutError(f"Timeout for {url}: {exc}") from exc
             except aiohttp.ClientError as exc:
                 logger.error(f"Network error for {url}: {type(exc).__name__}")
                 raise NetworkError(f"Network error for {url}: {exc}") from exc
