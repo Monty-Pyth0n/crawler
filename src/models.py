@@ -3,6 +3,7 @@ import asyncio
 import aiohttp
 
 from .exceptions import CrawlerTimeoutError, HttpError, NetworkError
+from .html_parser import HTMLParser
 from .logger import logger
 
 
@@ -16,6 +17,7 @@ class AsyncCrawler:
             sock_read=10,
             total=30,
         )
+        self._parser = HTMLParser()
 
     async def _get_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
@@ -53,6 +55,17 @@ class AsyncCrawler:
             url: result
             for url, result in zip(urls, results, strict=False)
             if not isinstance(result, BaseException)
+        }
+
+    async def fetch_and_parse(self, url: str) -> dict:
+        html = await self.fetch_url(url)
+        parsed = await self._parser.parse_html(html, url)
+        return {
+            "url": url,
+            "title": parsed["metadata"]["title"],
+            "text": parsed["text"],
+            "links": parsed["links"],
+            "metadata": parsed["metadata"],
         }
 
     async def close(self) -> None:
