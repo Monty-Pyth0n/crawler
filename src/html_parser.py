@@ -1,5 +1,5 @@
 import asyncio
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 
 from bs4 import BeautifulSoup
 from bs4.element import Tag
@@ -18,6 +18,7 @@ class HTMLParser:
 
     def extract_links(self, soup: BeautifulSoup, base_url: str) -> list[str]:
         links: list[str] = []
+        base_domain = urlparse(base_url).netloc
         for anchor in soup.find_all("a", href=True):
             if not isinstance(anchor, Tag):
                 continue
@@ -25,6 +26,11 @@ class HTMLParser:
             if href is None:
                 continue
             absolute_url = urljoin(base_url, str(href))
+            parsed = urlparse(absolute_url)
+            if not parsed.scheme or not parsed.netloc:
+                continue
+            if parsed.netloc != base_domain:
+                continue
             links.append(absolute_url)
         return links
 
