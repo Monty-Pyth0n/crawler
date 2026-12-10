@@ -63,3 +63,47 @@ class HTMLParser:
             "description": description,
             "keywords": keywords,
         }
+
+    def extract_images(self, soup: BeautifulSoup) -> list[dict[str, str]]:
+        images: list[dict[str, str]] = []
+        for img in soup.find_all("img"):
+            if not isinstance(img, Tag):
+                continue
+            src = img.get("src")
+            if src is None:
+                continue
+            images.append({"src": str(src), "alt": str(img.get("alt", ""))})
+        return images
+
+    def extract_headings(self, soup: BeautifulSoup) -> list[dict[str, str]]:
+        headings: list[dict[str, str]] = []
+        for tag in soup.find_all(["h1", "h2", "h3"]):
+            if not isinstance(tag, Tag):
+                continue
+            headings.append({"tag": str(tag.name), "text": tag.get_text(strip=True)})
+        return headings
+
+    def extract_tables(self, soup: BeautifulSoup) -> list[dict[str, list[list[str]]]]:
+        tables: list[dict[str, list[list[str]]]] = []
+        for table in soup.find_all("table"):
+            if not isinstance(table, Tag):
+                continue
+            rows: list[list[str]] = []
+            for row in table.find_all("tr"):
+                if not isinstance(row, Tag):
+                    continue
+                cells = [cell.get_text(strip=True)
+                         for cell in row.find_all(["th", "td"])
+                         ]
+                rows.append(cells)
+            tables.append({"data": rows})
+        return tables
+
+    def extract_lists(self, soup: BeautifulSoup) -> list[dict[str, object]]:
+        lists: list[dict[str, object]] = []
+        for list_tag in soup.find_all(["ul", "ol"]):
+            if not isinstance(list_tag, Tag):
+                continue
+            items = [li.get_text(strip=True) for li in list_tag.find_all("li")]
+            lists.append({"tag": str(list_tag.name), "items": items})
+        return lists
