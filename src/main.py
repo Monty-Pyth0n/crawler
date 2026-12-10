@@ -1,7 +1,8 @@
 import asyncio
+import json
 import time
 
-from src.logger import logger
+from src.logger import crawler_logger
 from src.models import AsyncCrawler
 
 # ======================================
@@ -16,10 +17,10 @@ async def download_sequential(crawler: AsyncCrawler, urls: list[str]
         try:
             text = await crawler.fetch_url(url)
             results.append((url, text))
-            logger.info(f"[OK] {url} — {len(text)} characters")
+            crawler_logger.info(f"[OK] {url} — {len(text)} characters")
         except Exception as exc:
             results.append((url, None))
-            logger.error(f"[FAIL] {url} — {type(exc).__name__}: {exc}")
+            crawler_logger.error(f"[FAIL] {url} — {type(exc).__name__}: {exc}")
     return results
 
 
@@ -32,21 +33,23 @@ async def download_parallel(crawler: AsyncCrawler, urls: list[str]
         text = results_dict.get(url)
         if text is not None:
             results.append((url, text))
-            logger.info(f"[OK] {url} — {len(text)} characters")
+            crawler_logger.info(f"[OK] {url} — {len(text)} characters")
         else:
             results.append((url, None))
-            logger.error(f"[FAIL] {url} — download error")
+            crawler_logger.error(f"[FAIL] {url} — download error")
     return results
 
 
 async def main() -> None:
 
+    # day1
     print("===============================")
     print("Basic Asynchronous HTTP Client")
     print("===============================")
 
     urls = [
         "https://example.com",
+        "https://example.org",
         "https://httpbin.org/delay/1",
         "https://httpbin.org/delay/1",
         "https://httpbin.org/delay/1",
@@ -92,6 +95,25 @@ async def main() -> None:
         print(f"Time Savings: "
               f"{seq_time - par_time:.2f} sec ({(1 - par_time / seq_time) * 100:.1f}%)"
               )
+
+        # day2
+        print("===============================")
+        print("HTML Parsing and Data Extraction")
+        print("===============================\n")
+
+        print(f"--- Parsing of '{urls[0]}' and '{urls[1]}' websites ---\n")
+        for url in urls[:2]:
+            result = await crawler.fetch_and_parse(url)
+            print(f"Website: '{url}'")
+            output = {
+                "url": result["url"],
+                "title": result["metadata"]["title"],
+                "text_length": len(result["text"]),
+                "links_count": len(result["links"]),
+                "links": result["links"],
+                "images_count": len(result.get("images", [])),
+            }
+            print(json.dumps(output, ensure_ascii=False, indent=2),"\n")
 
     finally:
         await crawler.close()
