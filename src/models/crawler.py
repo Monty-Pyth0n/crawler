@@ -1,4 +1,5 @@
 import asyncio
+import ssl
 
 import aiohttp
 
@@ -20,11 +21,17 @@ class AsyncCrawler:
             sock_read=10,
             total=30,
         )
+        self._ssl_context = ssl.create_default_context()
+        self._ssl_context.check_hostname = False
+        self._ssl_context.verify_mode = ssl.CERT_NONE
         self._parser = HTMLParser()
 
     async def _get_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
-            connector = aiohttp.TCPConnector(limit=self.max_concurrent)
+            connector = aiohttp.TCPConnector(
+                limit=self.max_concurrent,
+                ssl=self._ssl_context,
+            )
             self._session = aiohttp.ClientSession(
                 timeout=self._timeout,
                 connector=connector,
