@@ -5,4 +5,5 @@ logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
 )
 
-logger = logging.getLogger("crawler")
+crawler_logger = logging.getLogger("crawler")
+parser_logger = logging.getLogger("html_parser")
