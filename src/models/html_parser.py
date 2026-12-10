@@ -7,6 +7,9 @@ from bs4.element import Tag
 
 logger = logging.getLogger("crawler")
 
+# ======================================
+# Day 2: HTML Parsing and Data Extraction
+# ======================================
 
 class HTMLParser:
     async def parse_html(self, html: str, url: str) -> dict:

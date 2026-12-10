@@ -2,10 +2,13 @@ import asyncio
 
 import aiohttp
 
-from .exceptions import CrawlerTimeoutError, HttpError, NetworkError
+from ..exceptions import CrawlerTimeoutError, HttpError, NetworkError
+from ..logger import logger
 from .html_parser import HTMLParser
-from .logger import logger
 
+# ======================================
+# Day 1: Basic Asynchronous HTTP Client
+# ======================================
 
 class AsyncCrawler:
     def __init__(self, max_concurrent: int = 10):
@@ -57,6 +60,7 @@ class AsyncCrawler:
             if not isinstance(result, BaseException)
         }
 
+    # add from day 2: HTML Parsing and Data Extraction
     async def fetch_and_parse(self, url: str) -> dict:
         html = await self.fetch_url(url)
         parsed = await self._parser.parse_html(html, url)
