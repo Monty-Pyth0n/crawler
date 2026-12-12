@@ -6,6 +6,7 @@ import pytest
 
 from src.exceptions import CrawlerTimeoutError, HttpError
 from src.models import AsyncCrawler
+from src.models.crawler import CrawlerQueue
 from src.models.html_parser import HTMLParser
 
 # ======================================
@@ -255,3 +256,247 @@ def test_relative_url_conversion():
     links = parser.extract_links(soup, "https://example.com")
     assert "https://example.com/about" in links
     assert "https://example.com/contact" in links
+
+
+# ======================================
+# Day 3: Managing Concurrency and Queues
+# ======================================
+
+# --- Priority Queue ---
+
+def test_crawler_queue_priority_order():
+    """
+    Test that CrawlerQueue retrieves URLs by priority (lower value = higher priority).
+    """
+    queue = CrawlerQueue()
+    queue.add_url("low_priority", priority=5)
+    queue.add_url("high_priority", priority=0)
+    queue.add_url("mid_priority", priority=3)
+
+    async def _run():
+        assert await queue.get_next() == "high_priority"
+        assert await queue.get_next() == "mid_priority"
+        assert await queue.get_next() == "low_priority"
+
+    asyncio.run(_run())
+
+
+def test_crawler_queue_no_duplicate_urls():
+    """Test that CrawlerQueue does not add the same URL twice."""
+    queue = CrawlerQueue()
+    queue.add_url("https://example.com", priority=0)
+    queue.add_url("https://example.com", priority=1)  # duplicate, should be ignored
+
+    async def _run():
+        first = await queue.get_next()
+        assert first == "https://example.com"
+
+    asyncio.run(_run())
+
+# --- Depth Limit ---
+
+def test_depth_limit_respected():
+    """Test that crawl does not exceed max_depth."""
+    async def _run():
+        crawler = AsyncCrawler(max_concurrent=5)
+        try:
+            crawled = []
+
+            async def mock_fetch_and_parse(url):
+                crawled.append(url)
+                if url.endswith("/start"):
+                    next_url = "https://example.com/level1"
+                elif url.endswith("/level1"):
+                    next_url = "https://example.com/level2"
+                else:
+                    next_url = None
+                links = [next_url] if next_url else []
+                return {
+                    "url": url,
+                    "title": "Test",
+                    "text": "content",
+                    "links": links,
+                    "metadata": {},
+                }
+
+            crawler.fetch_and_parse = mock_fetch_and_parse
+
+            await crawler.crawl(
+                start_urls=["https://example.com/start"],
+                max_pages=100,
+                max_depth=1,
+                same_domain_only=True,
+            )
+
+            # Depth 0: start crawled; Depth 1: level1 crawled (linked from start)
+            # Depth 2: level2 should NOT be crawled (max_depth=1)
+            assert "https://example.com/start" in crawled
+            assert "https://example.com/level1" in crawled
+            assert "https://example.com/level2" not in crawled
+        finally:
+            await crawler.close()
+
+    asyncio.run(_run())
+
+# --- URL Filtering ---
+
+def test_url_filtering_same_domain_only():
+    """Test that same_domain_only filters out external domains."""
+    async def _run():
+        crawler = AsyncCrawler(max_concurrent=5)
+        try:
+            crawled = []
+
+            async def mock_fetch_and_parse(url):
+                crawled.append(url)
+                return {
+                    "url": url,
+                    "title": "Test",
+                    "text": "content",
+                    "links": [
+                        "https://example.com/internal",
+                        "https://other.com/external",
+                    ],
+                    "metadata": {},
+                }
+
+            crawler.fetch_and_parse = mock_fetch_and_parse
+
+            await crawler.crawl(
+                start_urls=["https://example.com/start"],
+                max_pages=100,
+                max_depth=2,
+                same_domain_only=True,
+            )
+
+            # All crawled URLs should be on example.com
+            for url in crawled:
+                assert "example.com" in url
+            # other.com should never be crawled
+            assert not any("other.com" in url for url in crawled)
+        finally:
+            await crawler.close()
+
+    asyncio.run(_run())
+
+
+def test_url_filtering_exclude_patterns():
+    """Test that exclude_patterns filters out matching URLs."""
+    async def _run():
+        crawler = AsyncCrawler(max_concurrent=5)
+        try:
+            crawled = []
+
+            async def mock_fetch_and_parse(url):
+                crawled.append(url)
+                return {
+                    "url": url,
+                    "title": "Test",
+                    "text": "content",
+                    "links": [
+                        "https://example.com/public",
+                        "https://example.com/private",
+                    ],
+                    "metadata": {},
+                }
+
+            crawler.fetch_and_parse = mock_fetch_and_parse
+
+            await crawler.crawl(
+                start_urls=["https://example.com/start"],
+                max_pages=100,
+                max_depth=2,
+                same_domain_only=True,
+                exclude_patterns=["/private"],
+            )
+
+            assert "https://example.com/public" in crawled
+            assert "https://example.com/private" not in crawled
+        finally:
+            await crawler.close()
+
+    asyncio.run(_run())
+
+
+def test_url_filtering_include_patterns():
+    """Test that include_patterns only allows matching URLs."""
+    async def _run():
+        crawler = AsyncCrawler(max_concurrent=5)
+        try:
+            crawled = []
+
+            async def mock_fetch_and_parse(url):
+                crawled.append(url)
+                return {
+                    "url": url,
+                    "title": "Test",
+                    "text": "content",
+                    "links": [
+                        "https://example.com/public/page",
+                        "https://example.com/other/page",
+                    ],
+                    "metadata": {},
+                }
+
+            crawler.fetch_and_parse = mock_fetch_and_parse
+
+            await crawler.crawl(
+                start_urls=["https://example.com/public/start"],
+                max_pages=100,
+                max_depth=2,
+                same_domain_only=True,
+                include_patterns=["/public"],
+            )
+
+            assert "https://example.com/public/start" in crawled
+            assert "https://example.com/public/page" in crawled
+            assert "https://example.com/other/page" not in crawled
+        finally:
+            await crawler.close()
+
+    asyncio.run(_run())
+
+# --- No Duplicates in visited_urls ---
+
+def test_no_duplicate_visited_urls():
+    """Test that visited_urls contains no duplicates even with circular links."""
+    async def _run():
+        crawler = AsyncCrawler(max_concurrent=5)
+        try:
+            crawled = []
+
+            async def mock_fetch_and_parse(url):
+                crawled.append(url)
+                if url == "https://example.com/a":
+                    links = ["https://example.com/b"]
+                elif url == "https://example.com/b":
+                    links = ["https://example.com/a"]  # circular back to A
+                else:
+                    links = []
+                return {
+                    "url": url,
+                    "title": "Test",
+                    "text": "content",
+                    "links": links,
+                    "metadata": {},
+                }
+
+            crawler.fetch_and_parse = mock_fetch_and_parse
+
+            await crawler.crawl(
+                start_urls=["https://example.com/a"],
+                max_pages=100,
+                max_depth=5,
+                same_domain_only=True,
+            )
+
+            # No duplicates in visited_urls set
+            assert len(crawler.visited_urls) == len(set(crawler.visited_urls))
+            # Each URL crawled exactly once despite circular links
+            assert crawled.count("https://example.com/a") == 1
+            assert crawled.count("https://example.com/b") == 1
+            assert len(crawled) == 2
+        finally:
+            await crawler.close()
+
+    asyncio.run(_run())
