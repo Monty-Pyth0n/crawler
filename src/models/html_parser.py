@@ -28,7 +28,6 @@ class HTMLParser:
 
     def extract_links(self, soup: BeautifulSoup, base_url: str) -> list[str]:
         links: list[str] = []
-        base_domain = urlparse(base_url).netloc
         for anchor in soup.find_all("a", href=True):
             if not isinstance(anchor, Tag):
                 continue
@@ -38,8 +37,6 @@ class HTMLParser:
             absolute_url = urljoin(base_url, str(href))
             parsed = urlparse(absolute_url)
             if not parsed.scheme or not parsed.netloc:
-                continue
-            if parsed.netloc != base_domain:
                 continue
             links.append(absolute_url)
         return links
@@ -84,16 +81,16 @@ class HTMLParser:
 
     def extract_images(self, soup: BeautifulSoup) -> list[dict[str, str]]:
         images: list[dict[str, str]] = []
-        for img in soup.find_all("img"):
-            try:
+        try:
+            for img in soup.find_all("img"):
                 if not isinstance(img, Tag):
                     continue
                 src = img.get("src")
                 if src is None:
                     continue
                 images.append({"src": str(src), "alt": str(img.get("alt", ""))})
-            except Exception as exc:
-                parser_logger.warning(f"Failed to extract images: {exc}")
+        except Exception as exc:
+            parser_logger.warning(f"Failed to extract images: {exc}")
         return images
 
     def extract_headings(self, soup: BeautifulSoup) -> list[dict[str, str]]:
@@ -104,7 +101,7 @@ class HTMLParser:
                     continue
                 headings.append(
                     {"tag": str(tag.name), "text": tag.get_text(strip=True)}
-                    )
+                )
         except Exception as exc:
             parser_logger.warning(f"Failed to extract headings: {exc}")
         return headings
@@ -119,9 +116,10 @@ class HTMLParser:
                 for row in table.find_all("tr"):
                     if not isinstance(row, Tag):
                         continue
-                    cells = [cell.get_text(strip=True)
-                             for cell in row.find_all(["th", "td"])
-                             ]
+                    cells = [
+                        cell.get_text(strip=True)
+                        for cell in row.find_all(["th", "td"])
+                        ]
                     rows.append(cells)
                 tables.append({"data": rows})
         except Exception as exc:
