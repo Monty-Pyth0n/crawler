@@ -1,6 +1,7 @@
 import asyncio
 import heapq
 import ssl
+from urllib.parse import urlparse
 
 import aiohttp
 
@@ -90,14 +91,25 @@ class AsyncCrawler:
 
     # add from day 3: Managing Concurrency and Queues
     async def crawl(
-        self, start_urls: list[str], max_pages: int = 100, max_depth: int = 3
+        self,
+        start_urls: list[str],
+        max_pages: int = 100,
+        max_depth: int = 3,
+        same_domain_only: bool = False,
+        exclude_patterns: list[str] | None = None,
+        include_patterns: list[str] | None = None,
     ) -> list[dict]:
         queue: list[tuple[str, int]] = [(url, 0) for url in start_urls]
         results: list[dict] = []
+        start_domain = urlparse(start_urls[0]).netloc if start_urls else ""
 
         while queue and len(results) < max_pages:
             url, depth = queue.pop(0)
             if url in self.visited_urls or depth > max_depth:
+                continue
+            if not self._url_allowed(
+                url, start_domain, same_domain_only, exclude_patterns, include_patterns
+            ):
                 continue
             self.visited_urls.add(url)
             try:
@@ -105,7 +117,11 @@ class AsyncCrawler:
                 self.processed_urls[url] = parsed
                 results.append(parsed)
                 for link in parsed["links"]:
-                    if link not in self.visited_urls:
+                    if link not in self.visited_urls and self._url_allowed(
+                        link, start_domain,
+                        same_domain_only,
+                        exclude_patterns, include_patterns
+                    ):
                         queue.append((link, depth + 1))
             except Exception as exc:
                 self.failed_urls[url] = str(exc)
@@ -113,6 +129,29 @@ class AsyncCrawler:
                 continue
 
         return results
+
+    # add from day 3
+    def _url_allowed(
+        self,
+        url: str,
+        start_domain: str,
+        same_domain_only: bool,
+        exclude_patterns: list[str] | None,
+        include_patterns: list[str] | None,
+    ) -> bool:
+        if same_domain_only:
+            domain = urlparse(url).netloc
+            if domain != start_domain:
+                return False
+        if exclude_patterns:
+            for pattern in exclude_patterns:
+                if pattern in url:
+                    return False
+        if include_patterns:
+            matched = any(pattern in url for pattern in include_patterns)
+            if not matched:
+                return False
+        return True
 
 # ======================================
 # Day 3: Managing Concurrency and Queues
