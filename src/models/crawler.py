@@ -26,6 +26,10 @@ class AsyncCrawler:
         self._ssl_context.check_hostname = False
         self._ssl_context.verify_mode = ssl.CERT_NONE
         self._parser = HTMLParser()
+        # State management (day 3)
+        self.visited_urls: set[str] = set()
+        self.failed_urls: dict[str, str] = {}
+        self.processed_urls: dict[str, dict] = {}
 
     async def _get_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
@@ -88,22 +92,23 @@ class AsyncCrawler:
     async def crawl(
         self, start_urls: list[str], max_pages: int = 100, max_depth: int = 3
     ) -> list[dict]:
-        visited: set[str] = set()
         queue: list[tuple[str, int]] = [(url, 0) for url in start_urls]
         results: list[dict] = []
 
         while queue and len(results) < max_pages:
             url, depth = queue.pop(0)
-            if url in visited or depth > max_depth:
+            if url in self.visited_urls or depth > max_depth:
                 continue
-            visited.add(url)
+            self.visited_urls.add(url)
             try:
                 parsed = await self.fetch_and_parse(url)
+                self.processed_urls[url] = parsed
                 results.append(parsed)
                 for link in parsed["links"]:
-                    if link not in visited:
+                    if link not in self.visited_urls:
                         queue.append((link, depth + 1))
-            except Exception:
+            except Exception as exc:
+                self.failed_urls[url] = str(exc)
                 crawler_logger.error(f"Failed to crawl: {url}")
                 continue
 
