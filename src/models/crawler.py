@@ -1,12 +1,14 @@
 import asyncio
 import heapq
 import ssl
+import time
 from urllib.parse import urlparse
 
 import aiohttp
 
 from ..exceptions import CrawlerTimeoutError, HttpError, NetworkError
 from ..logger import crawler_logger
+from ..utilis import display_progress, display_summary
 from .html_parser import HTMLParser
 
 # ======================================
@@ -102,6 +104,8 @@ class AsyncCrawler:
         queue: list[tuple[str, int]] = [(url, 0) for url in start_urls]
         results: list[dict] = []
         start_domain = urlparse(start_urls[0]).netloc if start_urls else ""
+        start_time = time.time()
+        processed = 0
 
         while queue and len(results) < max_pages:
             url, depth = queue.pop(0)
@@ -116,6 +120,14 @@ class AsyncCrawler:
                 parsed = await self.fetch_and_parse(url)
                 self.processed_urls[url] = parsed
                 results.append(parsed)
+                processed += 1
+                # Display progress in real time
+                display_progress(
+                    processed=processed,
+                    queue_size=len(queue),
+                    error_count=len(self.failed_urls),
+                    start_time=start_time,
+                )
                 for link in parsed["links"]:
                     if link not in self.visited_urls and self._url_allowed(
                         link, start_domain,
@@ -126,8 +138,19 @@ class AsyncCrawler:
             except Exception as exc:
                 self.failed_urls[url] = str(exc)
                 crawler_logger.error(f"Failed to crawl: {url}")
+                display_progress(
+                    processed=processed,
+                    queue_size=len(queue),
+                    error_count=len(self.failed_urls),
+                    start_time=start_time,
+                )
                 continue
 
+        # Display summary for the crawl session
+        display_summary(
+            processed=processed,
+            start_time=start_time,
+        )
         return results
 
     # add from day 3
