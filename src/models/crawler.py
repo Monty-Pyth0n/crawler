@@ -68,6 +68,10 @@ class AsyncCrawler:
             if not isinstance(result, BaseException)
         }
 
+    async def close(self) -> None:
+        if self._session is not None and not self._session.closed:
+            await self._session.close()
+
     # add from day 2: HTML Parsing and Data Extraction
     async def fetch_and_parse(self, url: str) -> dict:
         html = await self.fetch_url(url)
@@ -80,9 +84,30 @@ class AsyncCrawler:
             "metadata": parsed["metadata"],
         }
 
-    async def close(self) -> None:
-        if self._session is not None and not self._session.closed:
-            await self._session.close()
+    # add from day 3: Managing Concurrency and Queues
+    async def crawl(
+        self, start_urls: list[str], max_pages: int = 100, max_depth: int = 3
+    ) -> list[dict]:
+        visited: set[str] = set()
+        queue: list[tuple[str, int]] = [(url, 0) for url in start_urls]
+        results: list[dict] = []
+
+        while queue and len(results) < max_pages:
+            url, depth = queue.pop(0)
+            if url in visited or depth > max_depth:
+                continue
+            visited.add(url)
+            try:
+                parsed = await self.fetch_and_parse(url)
+                results.append(parsed)
+                for link in parsed["links"]:
+                    if link not in visited:
+                        queue.append((link, depth + 1))
+            except Exception:
+                crawler_logger.error(f"Failed to crawl: {url}")
+                continue
+
+        return results
 
 # ======================================
 # Day 3: Managing Concurrency and Queues
