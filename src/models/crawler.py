@@ -101,50 +101,94 @@ class AsyncCrawler:
         exclude_patterns: list[str] | None = None,
         include_patterns: list[str] | None = None,
     ) -> list[dict]:
-        queue: list[tuple[str, int]] = [(url, 0) for url in start_urls]
+        queue = CrawlerQueue()
+        for url in start_urls:
+            queue.add_url(url, priority=0, depth=0)
+
         results: list[dict] = []
         start_domain = urlparse(start_urls[0]).netloc if start_urls else ""
         start_time = time.time()
         processed = 0
+        results_lock = asyncio.Lock()
 
-        while queue and len(results) < max_pages:
-            url, depth = queue.pop(0)
-            if url in self.visited_urls or depth > max_depth:
-                continue
-            if not self._url_allowed(
-                url, start_domain, same_domain_only, exclude_patterns, include_patterns
-            ):
-                continue
-            self.visited_urls.add(url)
-            try:
-                parsed = await self.fetch_and_parse(url)
-                self.processed_urls[url] = parsed
-                results.append(parsed)
-                processed += 1
-                # Display progress in real time
-                display_progress(
-                    processed=processed,
-                    queue_size=len(queue),
-                    error_count=len(self.failed_urls),
-                    start_time=start_time,
-                )
-                for link in parsed["links"]:
-                    if link not in self.visited_urls and self._url_allowed(
-                        link, start_domain,
-                        same_domain_only,
-                        exclude_patterns, include_patterns
-                    ):
-                        queue.append((link, depth + 1))
-            except Exception as exc:
-                self.failed_urls[url] = str(exc)
-                crawler_logger.error(f"Failed to crawl: {url}")
-                display_progress(
-                    processed=processed,
-                    queue_size=len(queue),
-                    error_count=len(self.failed_urls),
-                    start_time=start_time,
-                )
-                continue
+        semaphore_manager = SemaphoreManager(
+            global_limit=self.max_concurrent,
+            per_domain_limit=max(1, self.max_concurrent // 2),
+        )
+
+        async def worker() -> None:
+            nonlocal processed
+            while True:
+                url = await queue.get_next()
+                if url is None:
+                    break
+                depth = queue.get_url_depth(url)
+                domain = urlparse(url).netloc
+                await semaphore_manager.acquire(domain)
+                try:
+                    if url in self.visited_urls:
+                        continue
+                    self.visited_urls.add(url)
+                    try:
+                        parsed = await self.fetch_and_parse(url)
+                        async with results_lock:
+                            self.processed_urls[url] = parsed
+                            results.append(parsed)
+                            processed += 1
+                            # Display progress in real time
+                            display_progress(
+                                processed=processed,
+                                queue_size=queue.get_stats()["queued"],
+                                error_count=len(self.failed_urls),
+                                start_time=start_time,
+                            )
+                        if depth < max_depth:
+                            for link in parsed["links"]:
+                                if (
+                                    link not in self.visited_urls
+                                    and self._url_allowed(
+                                        link,
+                                        start_domain,
+                                        same_domain_only,
+                                        exclude_patterns,
+                                        include_patterns,
+                                    )
+                                ):
+                                    queue.add_url(link,
+                                                  priority=depth + 1,
+                                                  depth=depth + 1
+                                                  )
+                    except Exception as exc:
+                        self.failed_urls[url] = str(exc)
+                        crawler_logger.error(f"Failed to crawl: {url}")
+                        queue.mark_failed(url, str(exc))
+                        display_progress(
+                            processed=processed,
+                            queue_size=queue.get_stats()["queued"],
+                            error_count=len(self.failed_urls),
+                            start_time=start_time,
+                        )
+                finally:
+                    semaphore_manager.release(domain)
+
+        workers = [
+            asyncio.create_task(worker()) for _ in range(self.max_concurrent)
+        ]
+
+        # Wait until max_pages reached or queue is empty and all workers are idle
+        while len(results) < max_pages:
+            stats = queue.get_stats()
+            if stats["queued"] == 0:
+                # Give workers a moment to finish current tasks and check queue again
+                await asyncio.sleep(0.2)
+                stats = queue.get_stats()
+                if stats["queued"] == 0:
+                    break
+            await asyncio.sleep(0.1)
+
+        # Signal workers to stop and wait for them
+        queue.close()
+        await asyncio.gather(*workers, return_exceptions=True)
 
         # Display summary for the crawl session
         display_summary(
@@ -189,14 +233,24 @@ class CrawlerQueue:
         self._processed: set[str] = set()
         self._failed: dict[str, str] = {}
         self._in_queue: set[str] = set()
+        self._url_depths: dict[str, int] = {}
+        self._closed = False
 
-    def add_url(self, url: str, priority: int = 0) -> None:
+    def close(self) -> None:
+        self._closed = True
+        self._event.set()
+
+    def add_url(self, url: str, priority: int = 0, depth: int = 0) -> None:
         if url in self._in_queue or url in self._processed:
             return
         self._counter += 1
         heapq.heappush(self._heap, (priority, self._counter, url))
         self._in_queue.add(url)
+        self._url_depths[url] = depth
         self._event.set()
+
+    def get_url_depth(self, url: str) -> int:
+        return self._url_depths.get(url, 0)
 
     async def get_next(self) -> str | None:
         while True:
@@ -205,6 +259,8 @@ class CrawlerQueue:
                     _, _, url = heapq.heappop(self._heap)
                     self._in_queue.discard(url)
                     return url
+                if self._closed:
+                    return None
                 self._event.clear()
             await self._event.wait()
 
