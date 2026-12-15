@@ -10,13 +10,19 @@ from ..exceptions import CrawlerTimeoutError, HttpError, NetworkError
 from ..logger import crawler_logger
 from ..utilis import display_progress, display_summary
 from .html_parser import HTMLParser
+from .rate_limiter import RateLimiter
 
 # ======================================
 # Day 1: Basic Asynchronous HTTP Client
 # ======================================
 
 class AsyncCrawler:
-    def __init__(self, max_concurrent: int = 10):
+    def __init__(
+        self,
+        max_concurrent: int = 10,
+        requests_per_second: float | None = None,
+        per_domain: bool = True,
+    ):
         self.max_concurrent = max_concurrent
         self._session: aiohttp.ClientSession | None = None
         self._semaphore = asyncio.Semaphore(max_concurrent)
@@ -33,6 +39,13 @@ class AsyncCrawler:
         self.visited_urls: set[str] = set()
         self.failed_urls: dict[str, str] = {}
         self.processed_urls: dict[str, dict] = {}
+        # Rate limiter (day 4)
+        self._rate_limiter: RateLimiter | None = None
+        if requests_per_second is not None:
+            self._rate_limiter = RateLimiter(
+                requests_per_second=requests_per_second,
+                per_domain=per_domain,
+            )
 
     async def _get_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
@@ -48,6 +61,10 @@ class AsyncCrawler:
 
     async def fetch_url(self, url: str) -> str:
         async with self._semaphore:
+            # Apply rate limit before making the request (day4)
+            if self._rate_limiter is not None:
+                domain = urlparse(url).netloc
+                await self._rate_limiter.acquire(domain)
             session = await self._get_session()
             crawler_logger.info(f"Starting download: {url}")
             try:
