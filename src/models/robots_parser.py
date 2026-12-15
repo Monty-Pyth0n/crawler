@@ -1,7 +1,6 @@
 import asyncio
 import re
-import time
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urlparse
 
 import aiohttp
 
@@ -10,12 +9,19 @@ from ..logger import crawler_logger
 
 
 class RobotsParser:
-    """Parses and caches robots.txt rules per domain."""
+    """
+    Parses and caches robots.txt rules per domain.
+
+        Cache:
+            domain -> {
+                "rules": list[(user_agent, path, allow)],
+                "crawl_delay": float | None
+            }
+    """
 
     def __init__(self, user_agent: str = "*", request_timeout: int = 10) -> None:
         self.user_agent = user_agent
         self.request_timeout = request_timeout
-        # Cache: domain -> {"rules": list[(user_agent, path, allow)], "crawl_delay": float | None}
         self._cache: dict[str, dict] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         self._session: aiohttp.ClientSession | None = None
@@ -124,7 +130,9 @@ class RobotsParser:
                         # No robots.txt — allow everything
                         result = {"rules": [], "crawl_delay": None}
                     elif response.status >= 400:
-                        raise HttpError(f"HTTP error for {robots_url}: {response.status}")
+                        raise HttpError(
+                            f"HTTP error for {robots_url}: {response.status}"
+                            )
                     else:
                         text = await response.text()
                         result = self._parse_robots_txt(text)
@@ -155,21 +163,11 @@ class RobotsParser:
             return True
         return result
 
-    def get_crawl_delay(self, user_agent: str = "*") -> float | None:
-        """Get the crawl delay for the given user agent from cached robots.txt.
 
-        Note: This returns the delay for the last-fetched domain.
-        For per-domain delays, call after fetch_robots for a specific domain.
-        """
-        if not self._cache:
-            return None
-        # Return the delay from the first cached domain (or could be extended per-domain)
-        for domain_data in self._cache.values():
-            if domain_data.get("crawl_delay") is not None:
-                return domain_data["crawl_delay"]
-        return None
-
-    def get_crawl_delay_for_domain(self, domain: str, user_agent: str = "*") -> float | None:
+    def get_crawl_delay_for_domain(
+        self,
+        domain: str,
+    ) -> float | None:
         """Get the crawl delay for a specific domain from cached robots.txt."""
         if domain not in self._cache:
             return None
