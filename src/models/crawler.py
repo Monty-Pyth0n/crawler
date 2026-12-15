@@ -11,6 +11,7 @@ from ..logger import crawler_logger
 from ..utilis import display_progress, display_summary
 from .html_parser import HTMLParser
 from .rate_limiter import RateLimiter
+from .robots_parser import RobotsParser
 
 # ======================================
 # Day 1: Basic Asynchronous HTTP Client
@@ -46,6 +47,9 @@ class AsyncCrawler:
                 requests_per_second=requests_per_second,
                 per_domain=per_domain,
             )
+        # Robots parser (day 4)
+        self._robots_parser: RobotsParser | None = None
+        self._respect_robots = False
 
     async def _get_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
@@ -117,6 +121,7 @@ class AsyncCrawler:
         same_domain_only: bool = False,
         exclude_patterns: list[str] | None = None,
         include_patterns: list[str] | None = None,
+        respect_robots: bool = False,   #add from day 4
     ) -> list[dict]:
         queue = CrawlerQueue()
         for url in start_urls:
@@ -133,6 +138,14 @@ class AsyncCrawler:
             per_domain_limit=max(1, self.max_concurrent // 2),
         )
 
+        # Initialize robots parser if respect_robots is enabled (day4)
+        if respect_robots and self._robots_parser is None:
+            self._robots_parser = RobotsParser()
+            self._respect_robots = True
+
+        # Track last request time per domain for crawl-delay enforcement (day4)
+        last_request_time: dict[str, float] = {}
+
         async def worker() -> None:
             nonlocal processed
             while True:
@@ -145,6 +158,35 @@ class AsyncCrawler:
                 try:
                     if url in self.visited_urls:
                         continue
+                    # Check robots.txt before crawling (day4)
+                    if self._respect_robots and self._robots_parser is not None:
+                        try:
+                            base_url = f"{urlparse(url).scheme}://{domain}"
+                            await self._robots_parser.fetch_robots(base_url)
+                            if not self._robots_parser.can_fetch(url):
+                                crawler_logger.warning(
+                                    f"Blocked by robots.txt: {url}"
+                                )
+                                self.failed_urls[url] = "Blocked by robots.txt"
+                                queue.mark_failed(url, "Blocked by robots.txt")
+                                continue
+                            # Apply crawl-delay from robots.txt
+                            crawl_delay = (
+                                self._robots_parser
+                                .get_crawl_delay_for_domain(domain)
+                            )
+                            if crawl_delay and crawl_delay > 0:
+                                now = time.monotonic()
+                                last_time = last_request_time.get(domain, 0)
+                                elapsed = now - last_time
+                                if elapsed < crawl_delay:
+                                    await asyncio.sleep(crawl_delay - elapsed)
+                                last_request_time[domain] = time.monotonic()
+                        except Exception as exc:
+                            # If robots.txt cannot be fetched, allow crawling
+                            crawler_logger.warning(
+                                f"Could not fetch robots.txt for {domain}: {exc}"
+                            )
                     self.visited_urls.add(url)
                     try:
                         parsed = await self.fetch_and_parse(url)
