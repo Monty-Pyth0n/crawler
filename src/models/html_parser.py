@@ -13,7 +13,7 @@ parser_logger = logging.getLogger("html_parser")
 
 class HTMLParser:
     async def parse_html(self, html: str, url: str) -> dict:
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         try:
             soup = await loop.run_in_executor(None, BeautifulSoup, html, "html.parser")
         except Exception as exc:
