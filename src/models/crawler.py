@@ -1,5 +1,6 @@
 import asyncio
 import heapq
+import random
 import ssl
 import time
 from urllib.parse import urlparse
@@ -25,6 +26,8 @@ class AsyncCrawler:
         per_domain: bool = True,
         respect_robots: bool = False,
         user_agent: str = "*",
+        min_delay: float = 0.0,
+        jitter: float = 0.0,
     ):
         self.max_concurrent = max_concurrent
         self._session: aiohttp.ClientSession | None = None
@@ -56,6 +59,11 @@ class AsyncCrawler:
             self._robots_parser = RobotsParser(user_agent=user_agent)
         # Track last request time per domain for crawl-delay enforcement (day 4)
         self._last_request_time: dict[str, float] = {}
+        # Configurable delays (day 4)
+        self.min_delay = min_delay
+        self.jitter = jitter
+        # Track error count per domain for exponential backoff (day 4)
+        self._error_count: dict[str, int] = {}
 
     async def _get_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
@@ -71,14 +79,14 @@ class AsyncCrawler:
 
     async def fetch_url(self, url: str) -> str:
         async with self._semaphore:
+            domain = urlparse(url).netloc
+
             # Apply rate limit before making the request (day 4)
             if self._rate_limiter is not None:
-                domain = urlparse(url).netloc
                 await self._rate_limiter.acquire(domain)
 
             # Check robots.txt before each request (day 4)
             if self._respect_robots and self._robots_parser is not None:
-                domain = urlparse(url).netloc
                 base_url = f"{urlparse(url).scheme}://{domain}"
                 try:
                     await self._robots_parser.fetch_robots(base_url)
@@ -106,6 +114,35 @@ class AsyncCrawler:
                         f"Could not fetch robots.txt for {domain}: {exc}"
                     )
 
+            # Apply configurable delays: min_delay + jitter (day 4)
+            if self.min_delay > 0 or self.jitter > 0:
+                now = time.monotonic()
+                last_time = self._last_request_time.get(domain, 0)
+                elapsed = now - last_time
+
+                # Calculate base delay: max of min_delay and any remaining crawl-delay
+                base_delay = self.min_delay
+                if self._respect_robots and self._robots_parser is not None:
+                    crawl_delay = self._robots_parser.get_crawl_delay_for_domain(domain)
+                    if crawl_delay and crawl_delay > base_delay:
+                        base_delay = crawl_delay
+
+                # Apply exponential backoff based on error count
+                error_count = self._error_count.get(domain, 0)
+                if error_count > 0:
+                    backoff = min(2 ** error_count, 60)  # Cap at 60 seconds
+                    base_delay = max(base_delay, backoff)
+
+                if elapsed < base_delay:
+                    await asyncio.sleep(base_delay - elapsed)
+
+                # Add jitter (random delay)
+                if self.jitter > 0:
+                    jitter_delay = random.uniform(0, self.jitter)
+                    await asyncio.sleep(jitter_delay)
+
+                self._last_request_time[domain] = time.monotonic()
+
             session = await self._get_session()
             crawler_logger.info(f"Starting download: {url}")
             try:
@@ -113,15 +150,23 @@ class AsyncCrawler:
                     response.raise_for_status()
                     text = await response.text()
                     crawler_logger.info(f"Download completed: {url}")
+                    # Reset error count on success
+                    self._error_count[domain] = 0
                     return text
             except aiohttp.ClientResponseError as exc:
                 crawler_logger.error(f"HTTP error for {url}: {type(exc).__name__}")
+                # Increment error count for exponential backoff
+                self._error_count[domain] = self._error_count.get(domain, 0) + 1
                 raise HttpError(f"HTTP error for {url}: {exc}") from exc
             except asyncio.TimeoutError as exc:
                 crawler_logger.error(f"Timeout for {url}: {type(exc).__name__}")
+                # Increment error count for exponential backoff
+                self._error_count[domain] = self._error_count.get(domain, 0) + 1
                 raise CrawlerTimeoutError(f"Timeout for {url}: {exc}") from exc
             except aiohttp.ClientError as exc:
                 crawler_logger.error(f"Network error for {url}: {type(exc).__name__}")
+                # Increment error count for exponential backoff
+                self._error_count[domain] = self._error_count.get(domain, 0) + 1
                 raise NetworkError(f"Network error for {url}: {exc}") from exc
 
     async def fetch_urls(self, urls: list[str]) -> dict[str, str]:
