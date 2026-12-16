@@ -1,0 +1,264 @@
+# Technical Decisions: Asynchronous Web Crawler (Days 1–4)
+
+This document records significant technical decisions made during the implementation of Days 1–4. Each decision includes its context, rationale, alternatives (if known), consequences, and status.
+
+---
+
+## TD-01: Use aiohttp as the asynchronous HTTP client
+
+- **Decision ID:** TD-01
+- **Related day:** Day 1
+- **Context:** The project requires asynchronous HTTP downloading with connection pooling (OVERALL_ASSIGNMENT.md, requirement 2).
+- **Decision:** Use `aiohttp.ClientSession` with `aiohttp.TCPConnector` for connection pooling.
+- **Reason:** `aiohttp` is the standard async HTTP client for Python and is listed in the project's technology stack (OVERALL_ASSIGNMENT.md, Technology stack).
+- **Alternatives:** `httpx` (async support), `requests` (synchronous, not suitable).
+- **Consequences:** All network operations are async; connection pooling is handled by `aiohttp.TCPConnector` with `limit=max_concurrent`.
+- **Status:** Accepted
+- **Evidence:** [`src/models/crawler.py:7`](src/models/crawler.py:7), [`src/models/crawler.py:56-59`](src/models/crawler.py:56-59), [`requirements.txt`](requirements.txt:2)
+
+---
+
+## TD-02: Use beautifulsoup4 for HTML parsing
+
+- **Decision ID:** TD-02
+- **Related day:** Day 2
+- **Context:** The project requires HTML parsing and data extraction (DAY_02.md).
+- **Decision:** Use `beautifulsoup4` with `"html.parser"` as the parser backend.
+- **Reason:** `beautifulsoup4` is listed in the project's technology stack (OVERALL_ASSIGNMENT.md, Technology stack).
+- **Alternatives:** `lxml` (also listed as optional in OVERALL_ASSIGNMENT.md), `html5lib`.
+- **Consequences:** HTML parsing is offloaded to a thread executor (see TD-09) because BeautifulSoup is CPU-bound and not async-native.
+- **Status:** Accepted
+- **Evidence:** [`src/models/html_parser.py:5`](src/models/html_parser.py:5), [`requirements.txt`](requirements.txt:4)
+
+---
+
+## TD-03: Disable SSL certificate verification
+
+- **Decision ID:** TD-03
+- **Related day:** Day 1
+- **Context:** The crawler needs to make HTTPS requests to various websites.
+- **Decision:** Create an `ssl.SSLContext` with `check_hostname = False` and `verify_mode = ssl.CERT_NONE`.
+- **Reason:** Not documented in source code or requirements.
+- **Alternatives:** Use default SSL verification (`ssl.create_default_context()` without modifications).
+- **Consequences:** The crawler can connect to sites with self-signed or invalid certificates, but is vulnerable to man-in-the-middle attacks.
+- **Status:** Accepted
+- **Evidence:** [`src/models/crawler.py:35-37`](src/models/crawler.py:35-37)
+
+---
+
+## TD-04: Fixed HTTP timeout values
+
+- **Decision ID:** TD-04
+- **Related day:** Day 1
+- **Context:** HTTP requests need timeout protection against hanging connections.
+- **Decision:** Use `aiohttp.ClientTimeout(connect=10, sock_read=10, total=30)`.
+- **Reason:** Not documented in source code or requirements.
+- **Alternatives:** Configurable timeouts via constructor parameters; different values for connect/read/total.
+- **Consequences:** All requests share the same timeout values; no per-request timeout customization.
+- **Status:** Accepted
+- **Evidence:** [`src/models/crawler.py:30-34`](src/models/crawler.py:30-34)
+
+---
+
+## TD-05: Custom exception hierarchy
+
+- **Decision ID:** TD-05
+- **Related day:** Day 1
+- **Context:** The project needs structured error handling for network, timeout, and HTTP errors (DAY_01.md, requirement 4).
+- **Decision:** Define `CrawlerError` as base exception, with `NetworkError`, `CrawlerTimeoutError`, and `HttpError` as subclasses.
+- **Reason:** Provides typed exception handling so callers can distinguish error categories.
+- **Alternatives:** Use built-in exceptions directly (`aiohttp.ClientError`, `asyncio.TimeoutError`, etc.).
+- **Consequences:** Callers can catch specific error types; exceptions wrap the original `aiohttp`/`asyncio` exceptions with `from exc` chaining.
+- **Status:** Accepted
+- **Evidence:** [`src/exceptions.py:1-18`](src/exceptions.py:1-18)
+
+---
+
+## TD-06: Wrap aiohttp/asyncio exceptions in custom exceptions
+
+- **Decision ID:** TD-06
+- **Related day:** Day 1
+- **Context:** `fetch_url()` needs to translate low-level exceptions into the custom hierarchy.
+- **Decision:** Catch `aiohttp.ClientResponseError` → `HttpError`, `asyncio.TimeoutError` → `CrawlerTimeoutError`, `aiohttp.ClientError` → `NetworkError`.
+- **Reason:** Provides consistent error interface and enables typed exception handling by callers.
+- **Alternatives:** Let raw `aiohttp`/`asyncio` exceptions propagate.
+- **Consequences:** Callers must import from `src.exceptions` to handle errors; original exception is preserved via `__cause__`.
+- **Status:** Accepted
+- **Evidence:** [`src/models/crawler.py:80-88`](src/models/crawler.py:80-88)
+
+---
+
+## TD-07: Lazy creation of aiohttp.ClientSession
+
+- **Decision ID:** TD-07
+- **Related day:** Day 1
+- **Context:** `AsyncCrawler` needs an HTTP session but should not create one until first use.
+- **Decision:** `_get_session()` creates the session on first call and reuses it; `close()` closes it.
+- **Reason:** Avoids creating an event loop-bound resource at construction time; allows the crawler to be instantiated without an active event loop.
+- **Alternatives:** Create session in `__init__` (requires running event loop); create session per request (inefficient).
+- **Consequences:** Session is tied to the event loop where it was first created; must call `close()` to release resources.
+- **Status:** Accepted
+- **Evidence:** [`src/models/crawler.py:54-64`](src/models/crawler.py:54-64), [`src/models/crawler.py:99-101`](src/models/crawler.py:99-101)
+
+---
+
+## TD-08: Single asyncio.Semaphore for global concurrency
+
+- **Decision ID:** TD-08
+- **Related day:** Day 1
+- **Context:** The crawler needs to limit the number of simultaneous requests (DAY_01.md, requirement: `max_concurrent` parameter).
+- **Decision:** Use `asyncio.Semaphore(max_concurrent)` acquired in `fetch_url()`.
+- **Reason:** Simple and effective way to limit concurrent coroutines.
+- **Alternatives:** `asyncio.BoundedSemaphore`; custom token bucket.
+- **Consequences:** All requests share the same concurrency limit regardless of domain; no per-domain limit at this level (added later via SemaphoreManager in Day 3).
+- **Status:** Accepted
+- **Evidence:** [`src/models/crawler.py:29`](src/models/crawler.py:29), [`src/models/crawler.py:67`](src/models/crawler.py:67)
+
+---
+
+## TD-09: Offload BeautifulSoup parsing to thread executor
+
+- **Decision ID:** TD-09
+- **Related day:** Day 2
+- **Context:** HTML parsing with BeautifulSoup is CPU-bound and would block the asyncio event loop.
+- **Decision:** Use `asyncio.get_running_loop().run_in_executor(None, BeautifulSoup, html, "html.parser")` in `parse_html()`.
+- **Reason:** Prevents blocking the event loop during CPU-intensive HTML parsing.
+- **Alternatives:** Run parsing synchronously in the event loop (would block); use an async HTML parser library.
+- **Consequences:** Parsing runs in a thread pool; `parse_html()` is declared `async` but delegates to executor; small overhead from thread context switching.
+- **Status:** Accepted
+- **Evidence:** [`src/models/html_parser.py:16-18`](src/models/html_parser.py:16-18)
+
+---
+
+## TD-10: HTMLParser as a separate class
+
+- **Decision ID:** TD-10
+- **Related day:** Day 2
+- **Context:** HTML parsing logic should be separated from HTTP fetching logic.
+- **Decision:** `HTMLParser` is a standalone class instantiated by `AsyncCrawler` as `self._parser`.
+- **Reason:** Separation of concerns; parser can be tested independently; follows modular design.
+- **Alternatives:** Embed parsing methods directly in `AsyncCrawler`.
+- **Consequences:** `AsyncCrawler` depends on `HTMLParser`; parser is created once in `__init__` and reused.
+- **Status:** Accepted
+- **Evidence:** [`src/models/html_parser.py:14`](src/models/html_parser.py:14), [`src/models/crawler.py:38`](src/models/crawler.py:38)
+
+---
+
+## TD-11: CrawlerQueue based on heapq with priority ordering
+
+- **Decision ID:** TD-11
+- **Related day:** Day 3
+- **Context:** The crawler needs a URL queue with priority support (DAY_03.md, requirement 1).
+- **Decision:** Use `heapq` with tuples `(priority, counter, url)` for priority ordering; `asyncio.Lock` and `asyncio.Event` for async-safe access.
+- **Reason:** `heapq` provides efficient priority queue operations; `asyncio.Event` allows workers to wait efficiently when queue is empty.
+- **Alternatives:** `asyncio.PriorityQueue` (built-in); sorted list.
+- **Consequences:** Queue supports priority ordering, duplicate prevention (`_in_queue` set), depth tracking (`_url_depths`), and stats; `get_next()` blocks on event when empty.
+- **Status:** Accepted
+- **Evidence:** [`src/models/crawler.py:286-337`](src/models/crawler.py:286-337)
+
+---
+
+## TD-12: SemaphoreManager with global and per-domain semaphores
+
+- **Decision ID:** TD-12
+- **Related day:** Day 3
+- **Context:** The crawler needs both global concurrency limits and per-domain limits (DAY_03.md, requirement 2).
+- **Decision:** `SemaphoreManager` maintains one global `asyncio.Semaphore` and lazily-created per-domain `asyncio.Semaphore` instances.
+- **Reason:** Allows limiting total concurrent requests while also preventing any single domain from being overwhelmed.
+- **Alternatives:** Single semaphore only; token bucket per domain.
+- **Consequences:** Each `acquire(domain)` acquires two semaphores; `release(domain)` releases both; per-domain semaphores are created lazily and never removed.
+- **Status:** Accepted
+- **Evidence:** [`src/models/crawler.py:340-366`](src/models/crawler.py:340-366)
+
+---
+
+## TD-13: Worker pool pattern in crawl()
+
+- **Decision ID:** TD-13
+- **Related day:** Day 3
+- **Context:** The `crawl()` method needs to process multiple URLs concurrently (DAY_03.md, requirement 3).
+- **Decision:** Spawn `max_concurrent` worker tasks via `asyncio.create_task()`, each pulling URLs from `CrawlerQueue`.
+- **Reason:** Enables true parallel processing of URLs; workers share the queue and semaphore manager.
+- **Alternatives:** Sequential processing in a loop (rejected per mentor review); `asyncio.gather` with all URLs at once (no depth control).
+- **Consequences:** Workers run until queue is closed; main loop polls queue status with `asyncio.sleep(0.1)`; workers are cancelled via `queue.close()` and `asyncio.gather(*workers)`.
+- **Status:** Accepted
+- **Evidence:** [`src/models/crawler.py:233-250`](src/models/crawler.py:233-250)
+
+---
+
+## TD-14: RateLimiter based on time.monotonic() and asyncio.Lock
+
+- **Decision ID:** TD-14
+- **Related day:** Day 4
+- **Context:** The crawler needs to limit request frequency per domain or globally (DAY_04.md, requirement 1).
+- **Decision:** `RateLimiter` tracks `_next_allowed_time` per domain (or globally) using `time.monotonic()`; `acquire()` waits with `asyncio.sleep()` until the next allowed time.
+- **Reason:** Simple token-bucket-like implementation using monotonic clock; `asyncio.Lock` protects shared state.
+- **Alternatives:** `aiolimiter` library; custom token bucket with asyncio.Condition.
+- **Consequences:** Rate limiting is applied before each request in `fetch_url()`; supports per-domain (`per_domain=True`) or global (`per_domain=False`) mode; no jitter or backoff implemented.
+- **Status:** Accepted
+- **Evidence:** [`src/models/rate_limiter.py:7-51`](src/models/rate_limiter.py:7-51)
+
+---
+
+## TD-15: RobotsParser with per-domain caching and locking
+
+- **Decision ID:** TD-15
+- **Related day:** Day 4
+- **Context:** The crawler needs to parse and respect `robots.txt` rules (DAY_04.md, requirement 3).
+- **Decision:** `RobotsParser` caches parsed rules per domain in `_cache`; uses per-domain `asyncio.Lock` (`_locks`) to prevent concurrent fetches for the same domain.
+- **Reason:** Avoids re-fetching `robots.txt` for the same domain; per-domain locks prevent race conditions when multiple workers request the same domain's robots.txt simultaneously.
+- **Alternatives:** Single global lock; no caching (fetch on every request).
+- **Consequences:** Rules are cached indefinitely (no TTL); `can_fetch()` returns `True` by default if domain not yet fetched; supports `User-agent`, `Disallow`, `Allow`, `Crawl-delay` directives.
+- **Status:** Accepted
+- **Evidence:** [`src/models/robots_parser.py:11-174`](src/models/robots_parser.py:11-174)
+
+---
+
+## TD-16: Separate aiohttp.ClientSession in RobotsParser
+
+- **Decision ID:** TD-16
+- **Related day:** Day 4
+- **Context:** `RobotsParser` needs to fetch `robots.txt` via HTTP.
+- **Decision:** `RobotsParser` creates and manages its own `aiohttp.ClientSession` (separate from `AsyncCrawler`'s session).
+- **Reason:** `RobotsParser` is a standalone component with its own lifecycle; decouples it from `AsyncCrawler`'s session management.
+- **Alternatives:** Share `AsyncCrawler`'s session; pass session as constructor parameter.
+- **Consequences:** Two separate sessions exist when both crawler and robots parser are active; `RobotsParser.close()` must be called separately (not called by `AsyncCrawler.close()`).
+- **Status:** Accepted
+- **Evidence:** [`src/models/robots_parser.py:27-33`](src/models/robots_parser.py:27-33), [`src/models/robots_parser.py:35-37`](src/models/robots_parser.py:35-37)
+
+---
+
+## TD-17: robots.txt checking inside crawl() with crawl-delay enforcement
+
+- **Decision ID:** TD-17
+- **Related day:** Day 4
+- **Context:** The crawler must check `robots.txt` before crawling each URL (DAY_04.md, requirement 4).
+- **Decision:** Inside `crawl()` worker, before processing a URL: fetch `robots.txt` for the domain, check `can_fetch()`, and if `crawl-delay` is specified, enforce a minimum delay between requests to that domain.
+- **Reason:** Centralizes robots.txt logic in the crawl loop; `crawl-delay` is enforced per-domain using `last_request_time` tracking.
+- **Alternatives:** Check robots.txt in `fetch_url()`; pre-fetch all robots.txt before crawling.
+- **Consequences:** `respect_robots` parameter controls whether checking is enabled; if robots.txt cannot be fetched, crawling proceeds (fail-open); blocked URLs are recorded in `failed_urls`; crawl-delay adds latency but is not combined with `RateLimiter`.
+- **Status:** Accepted
+- **Evidence:** [`src/models/crawler.py:142-144`](src/models/crawler.py:142-144), [`src/models/crawler.py:162-189`](src/models/crawler.py:162-189)
+
+---
+
+## TD-18: Standard library logging with two named loggers
+
+- **Decision ID:** TD-18
+- **Related day:** Day 1
+- **Context:** The project needs structured logging (OVERALL_ASSIGNMENT.md, requirement 5).
+- **Decision:** Use `logging.basicConfig()` with two loggers: `crawler_logger` ("crawler") and `parser_logger` ("html_parser").
+- **Reason:** Simple, standard-library approach; separates crawler events from parser events.
+- **Alternatives:** `structlog`; `loguru`; single logger for all components.
+- **Consequences:** Logging is configured at import time; log level is INFO; no file handler (console only); `crawler_logger` used in `crawler.py` and `rate_limiter.py`; `parser_logger` used in `html_parser.py`.
+- **Status:** Accepted
+- **Evidence:** [`src/logger.py:1-9`](src/logger.py:1-9)
+
+---
+
+## Notes
+
+- All decisions listed above are verified against the source code in `src/`.
+- Where the reason for a decision is not documented in code comments, commit messages, or requirements, it is stated as "Reason not documented".
+- This document does not duplicate `docs/SYSTEM_ARCHITECTURE.md`; it focuses on the rationale behind specific implementation choices.
+- No source code or requirements were modified during the creation of this document.
