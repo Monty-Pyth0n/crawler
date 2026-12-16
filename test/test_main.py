@@ -8,6 +8,8 @@ from src.exceptions import CrawlerTimeoutError, HttpError
 from src.models import AsyncCrawler
 from src.models.crawler import CrawlerQueue
 from src.models.html_parser import HTMLParser
+from src.models.rate_limiter import RateLimiter
+from src.models.robots_parser import RobotsParser
 
 # ======================================
 # Day 1: Basic Asynchronous HTTP Client
@@ -46,7 +48,7 @@ class _MockSession:
     async def __aexit__(self, *args):
         return None
 
-    def get(self, url):
+    def get(self, url, **kwargs):
         return _MockGet(self._response)
 
 
@@ -105,7 +107,7 @@ def test_fetch_url_timeout():
         crawler = AsyncCrawler(max_concurrent=5)
         try:
             session = _MockSession(None)
-            session.get = lambda url: _MockGetTimeout()
+            session.get = lambda url, **kwargs: _MockGetTimeout()
             with patch.object(crawler, "_get_session", return_value=session):
                 with pytest.raises(CrawlerTimeoutError):
                     await crawler.fetch_url("https://example.com/slow")
@@ -500,3 +502,250 @@ def test_no_duplicate_visited_urls():
             await crawler.close()
 
     asyncio.run(_run())
+
+# ======================================
+# Day 4: Rate Limiting and Politeness Rules
+# ======================================
+
+def test_user_agent_header_sent():
+    async def _test():
+        crawler = AsyncCrawler(max_concurrent=5, user_agent="MyBot/1.0")
+        try:
+            captured: dict = {}
+            class _MockGet:
+                def __init__(self, response):
+                    self._response = response
+                async def __aenter__(self):
+                    return self._response
+                async def __aexit__(self, *args):
+                    return None
+            class _MockSession:
+                def __init__(self, response):
+                    self._response = response
+                async def __aenter__(self):
+                    return self
+                async def __aexit__(self, *args):
+                    return None
+                def get(self, url, **kwargs):
+                    captured["headers"] = kwargs.get("headers")
+                    return _MockGet(self._response)
+            response = _MockResponse(text="<html>ok</html>")
+            session = _MockSession(response)
+            with patch.object(crawler, "_get_session", return_value=session):
+                await crawler.fetch_url("https://example.com")
+            assert captured["headers"] == {"User-Agent": "MyBot/1.0"}
+        finally:
+            await crawler.close()
+    asyncio.run(_test())
+def test_user_agent_rotation():
+    async def _test():
+        crawler = AsyncCrawler(
+            max_concurrent=5,
+            user_agents=["BotA/1.0", "BotB/2.0", "BotC/3.0"],
+            rotate_user_agent=True,
+        )
+        try:
+            captured: list = []
+            class _MockGet:
+                def __init__(self, response):
+                    self._response = response
+                async def __aenter__(self):
+                    return self._response
+                async def __aexit__(self, *args):
+                    return None
+            class _MockSession:
+                def __init__(self, response):
+                    self._response = response
+                async def __aenter__(self):
+                    return self
+                async def __aexit__(self, *args):
+                    return None
+                def get(self, url, **kwargs):
+                    captured.append(kwargs.get("headers", {}).get("User-Agent"))
+                    return _MockGet(self._response)
+            response = _MockResponse(text="<html>ok</html>")
+            session = _MockSession(response)
+            with patch.object(crawler, "_get_session", return_value=session):
+                await crawler.fetch_url("https://example.com/a")
+                await crawler.fetch_url("https://example.com/b")
+                await crawler.fetch_url("https://example.com/c")
+            assert captured == ["BotA/1.0", "BotB/2.0", "BotC/3.0"]
+        finally:
+            await crawler.close()
+    asyncio.run(_test())
+def test_user_agent_rotation_wraps_around():
+    async def _test():
+        crawler = AsyncCrawler(
+            max_concurrent=5,
+            user_agents=["BotA/1.0", "BotB/2.0"],
+            rotate_user_agent=True,
+        )
+        try:
+            captured: list = []
+            class _MockGet:
+                def __init__(self, response):
+                    self._response = response
+                async def __aenter__(self):
+                    return self._response
+                async def __aexit__(self, *args):
+                    return None
+            class _MockSession:
+                def __init__(self, response):
+                    self._response = response
+                async def __aenter__(self):
+                    return self
+                async def __aexit__(self, *args):
+                    return None
+                def get(self, url, **kwargs):
+                    captured.append(kwargs.get("headers", {}).get("User-Agent"))
+                    return _MockGet(self._response)
+            response = _MockResponse(text="<html>ok</html>")
+            session = _MockSession(response)
+            with patch.object(crawler, "_get_session", return_value=session):
+                await crawler.fetch_url("https://example.com/a")
+                await crawler.fetch_url("https://example.com/b")
+                await crawler.fetch_url("https://example.com/c")
+            assert captured == ["BotA/1.0", "BotB/2.0", "BotA/1.0"]
+        finally:
+            await crawler.close()
+    asyncio.run(_test())
+def test_robots_respects_specific_user_agent():
+    async def _test():
+        crawler = AsyncCrawler(
+            max_concurrent=5,
+            user_agent="MyBot/1.0",
+            respect_robots=True,
+        )
+        try:
+            mock_robots = MagicMock()
+            mock_robots.user_agent = "MyBot/1.0"
+            mock_robots.fetch_robots = AsyncMock(
+                return_value={"rules": [], "crawl_delay": None}
+            )
+            mock_robots.can_fetch = MagicMock(return_value=True)
+            crawler._robots_parser = mock_robots
+            crawler._respect_robots = True
+            class _MockGet:
+                def __init__(self, response):
+                    self._response = response
+                async def __aenter__(self):
+                    return self._response
+                async def __aexit__(self, *args):
+                    return None
+            class _MockSession:
+                def __init__(self, response):
+                    self._response = response
+                async def __aenter__(self):
+                    return self
+                async def __aexit__(self, *args):
+                    return None
+                def get(self, url, **kwargs):
+                    return _MockGet(self._response)
+            response = _MockResponse(text="<html>ok</html>")
+            session = _MockSession(response)
+            with patch.object(crawler, "_get_session", return_value=session):
+                await crawler.fetch_url("https://example.com/page")
+            mock_robots.can_fetch.assert_called_with(
+                "https://example.com/page", "MyBot/1.0"
+            )
+        finally:
+            await crawler.close()
+    asyncio.run(_test())
+
+def test_rate_limiter_single_domain():
+    """Test rate limiting enforces min interval for a single domain."""
+    async def _test():
+        limiter = RateLimiter(requests_per_second=10.0, per_domain=True)
+        try:
+            start = time.monotonic()
+            await limiter.acquire("example.com")
+            await limiter.acquire("example.com")
+            elapsed = time.monotonic() - start
+            # 2 requests at 10 req/s => min interval 0.1s between them
+            assert elapsed >= 0.09, f"Expected >= 0.09s, got {elapsed:.3f}s"
+        finally:
+            pass
+    asyncio.run(_test())
+
+
+def test_rate_limiter_global():
+    """Test rate limiting with per_domain=False applies a global limit."""
+    async def _test():
+        limiter = RateLimiter(requests_per_second=10.0, per_domain=False)
+        try:
+            start = time.monotonic()
+            await limiter.acquire("example.com")
+            await limiter.acquire("other.com")
+            elapsed = time.monotonic() - start
+            assert elapsed >= 0.09, f"Expected >= 0.09s, got {elapsed:.3f}s"
+        finally:
+            pass
+    asyncio.run(_test())
+
+
+def test_robots_parser_parsing():
+    """Test robots.txt parsing extracts rules and crawl delay."""
+    parser = RobotsParser()
+    content = (
+        "User-agent: *\n"
+        "Disallow: /private/\n"
+        "Disallow: /admin\n"
+        "Allow: /public/\n"
+        "Crawl-delay: 2\n"
+    )
+    result = parser._parse_robots_txt(content)
+    assert result["crawl_delay"] == 2.0
+    rules = result["rules"]
+    assert any(ua == "*" and path == "/private/" and allow is False
+               for ua, path, allow in rules)
+    assert any(ua == "*" and path == "/admin" and allow is False
+               for ua, path, allow in rules)
+    assert any(ua == "*" and path == "/public/" and allow is True
+               for ua, path, allow in rules)
+
+
+def test_robots_parser_can_fetch_disallowed():
+    """Test can_fetch returns False for disallowed URLs."""
+    parser = RobotsParser()
+    parser._cache["example.com"] = {
+        "rules": [("*", "/private/", False), ("*", "/public/", True)],
+        "crawl_delay": None,
+    }
+    assert parser.can_fetch("https://example.com/private/doc", "*") is False
+    assert parser.can_fetch("https://example.com/public/page", "*") is True
+    assert parser.can_fetch("https://example.com/allowed", "*") is True
+
+
+def test_min_delay_respected():
+    """Test that AsyncCrawler respects min_delay between requests."""
+    async def _test():
+        crawler = AsyncCrawler(max_concurrent=5, min_delay=0.05)
+        try:
+            class _MockGet:
+                def __init__(self, response):
+                    self._response = response
+                async def __aenter__(self):
+                    return self._response
+                async def __aexit__(self, *args):
+                    return None
+            class _MockSession:
+                def __init__(self, response):
+                    self._response = response
+                async def __aenter__(self):
+                    return self
+                async def __aexit__(self, *args):
+                    return None
+                def get(self, url, **kwargs):
+                    return _MockGet(self._response)
+            response = _MockResponse(text="<html>ok</html>")
+            session = _MockSession(response)
+            with patch.object(crawler, "_get_session", return_value=session):
+                start = time.monotonic()
+                await crawler.fetch_url("https://example.com/a")
+                await crawler.fetch_url("https://example.com/b")
+                elapsed = time.monotonic() - start
+            assert elapsed >= 0.04, f"Expected >= 0.04s, got {elapsed:.3f}s"
+        finally:
+            await crawler.close()
+    asyncio.run(_test())
+
