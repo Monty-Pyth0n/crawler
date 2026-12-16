@@ -78,7 +78,7 @@ class AsyncCrawler:
         self.jitter = jitter
         # Track error count per domain for exponential backoff (day 4)
         self._error_count: dict[str, int] = {}
-        # Rate monitoring state (day 4, task 7)
+        # Rate monitoring state (day 4)
         self._request_count = 0
         self._request_times: list[float] = []
         self._delay_samples: list[float] = []
@@ -175,7 +175,7 @@ class AsyncCrawler:
 
                 self._last_request_time[domain] = time.monotonic()
 
-            # Record inter-request delay for monitoring (day 4, task 7)
+            # Record inter-request delay for monitoring (day 4)
             now = time.monotonic()
             last_time = self._last_request_time.get(domain, 0)
             if last_time > 0:
@@ -197,7 +197,7 @@ class AsyncCrawler:
                     crawler_logger.info(f"Download completed: {url}")
                     # Reset error count on success
                     self._error_count[domain] = 0
-                    # Record request for monitoring (day 4, task 7)
+                    # Record request for monitoring (day 4)
                     self._request_count += 1
                     self._request_times.append(now)
                     if len(self._request_times) > self._max_samples:
@@ -233,7 +233,7 @@ class AsyncCrawler:
             await self._session.close()
 
     def get_monitoring_stats(self) -> dict:
-        """Return rate monitoring statistics (day 4, task 7).
+        """Return rate monitoring statistics (day 4).
 
         Computes:
         - request_count: total successful requests made

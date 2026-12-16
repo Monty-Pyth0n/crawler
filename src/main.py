@@ -10,7 +10,7 @@ from src.logger import crawler_logger
 from src.models import AsyncCrawler
 
 # ======================================
-# Day 1: Basic Asynchronous HTTP Client
+# ------ Asynchronous Web Crawler ------
 # ======================================
 
 async def download_sequential(crawler: AsyncCrawler, urls: list[str]
@@ -167,7 +167,7 @@ async def main() -> None:
             print(f"  Title:       {first.get('title', 'N/A')}")
             print(f"  Text length: {len(first.get('text', ''))} chars")
             print(f"  Links found: {len(first.get('links', []))}")
-            print(f"  Metadata:    {first.get('metadata')}")
+            print(f"  Metadata:    {first.get('metadata')}\n")
 
     finally:
         await crawler.close()
@@ -186,7 +186,7 @@ async def main() -> None:
         user_agent="MyBot/1.0",
     )
 
-    print("\n--- Crawler Configuration ---")
+    print("--- Crawler Configuration ---")
     print(f"  max_concurrent   : {crawler.max_concurrent}")
     print("  requests_per_sec : 2.0")
     print("  respect_robots   : True")
@@ -195,7 +195,7 @@ async def main() -> None:
 
     # URLs to crawl. Includes example.com pages (typically allowed) and
     # paths that are commonly disallowed via robots.txt to demonstrate
-    # the blocking behaviour.
+    # the blocking behavior.
     urls = [
         "https://example.com",
         "https://example.com/about",
@@ -233,7 +233,7 @@ async def main() -> None:
         print(f"  Errors / blocked: {len(crawler.failed_urls)}")
         print(f"  Elapsed time    : {elapsed:.2f} sec")
 
-        # --- Robots.txt blocked URLs (Task 4 & 8) ---
+        # --- Robots.txt blocked URLs ---
         blocked = [
             (url, reason)
             for url, reason in crawler.failed_urls.items()
@@ -248,8 +248,8 @@ async def main() -> None:
                 "  No URLs were blocked by robots.txt (all crawled URLs were allowed)."
                 )
 
-        # --- Rate monitoring statistics (Task 7) ---
-        print("\n--- Rate Monitoring Statistics (Task 7) ---")
+        # --- Rate monitoring statistics ---
+        print("\n--- Rate Monitoring Statistics ---")
         stats = crawler.get_monitoring_stats()
         print(f"  Request count        : {stats['request_count']}")
         print(f"  Request rate         : {stats['request_rate_per_second']} req/sec")
