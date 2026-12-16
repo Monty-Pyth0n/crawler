@@ -23,6 +23,8 @@ class AsyncCrawler:
         max_concurrent: int = 10,
         requests_per_second: float | None = None,
         per_domain: bool = True,
+        respect_robots: bool = False,
+        user_agent: str = "*",
     ):
         self.max_concurrent = max_concurrent
         self._session: aiohttp.ClientSession | None = None
@@ -48,8 +50,12 @@ class AsyncCrawler:
                 per_domain=per_domain,
             )
         # Robots parser (day 4)
+        self._respect_robots = respect_robots
         self._robots_parser: RobotsParser | None = None
-        self._respect_robots = False
+        if respect_robots:
+            self._robots_parser = RobotsParser(user_agent=user_agent)
+        # Track last request time per domain for crawl-delay enforcement (day 4)
+        self._last_request_time: dict[str, float] = {}
 
     async def _get_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
@@ -65,10 +71,41 @@ class AsyncCrawler:
 
     async def fetch_url(self, url: str) -> str:
         async with self._semaphore:
-            # Apply rate limit before making the request (day4)
+            # Apply rate limit before making the request (day 4)
             if self._rate_limiter is not None:
                 domain = urlparse(url).netloc
                 await self._rate_limiter.acquire(domain)
+
+            # Check robots.txt before each request (day 4)
+            if self._respect_robots and self._robots_parser is not None:
+                domain = urlparse(url).netloc
+                base_url = f"{urlparse(url).scheme}://{domain}"
+                try:
+                    await self._robots_parser.fetch_robots(base_url)
+                    if not self._robots_parser.can_fetch(
+                        url,
+                        self._robots_parser.user_agent
+                    ):
+                        crawler_logger.warning(f"Blocked by robots.txt: {url}")
+                        self.failed_urls[url] = "Blocked by robots.txt"
+                        raise PermissionError(f"Blocked by robots.txt: {url}")
+                    # Apply crawl-delay from robots.txt
+                    crawl_delay = self._robots_parser.get_crawl_delay_for_domain(domain)
+                    if crawl_delay and crawl_delay > 0:
+                        now = time.monotonic()
+                        last_time = self._last_request_time.get(domain, 0)
+                        elapsed = now - last_time
+                        if elapsed < crawl_delay:
+                            await asyncio.sleep(crawl_delay - elapsed)
+                        self._last_request_time[domain] = time.monotonic()
+                except PermissionError:
+                    raise
+                except Exception as exc:
+                    # If robots.txt cannot be fetched, allow crawling
+                    crawler_logger.warning(
+                        f"Could not fetch robots.txt for {domain}: {exc}"
+                    )
+
             session = await self._get_session()
             crawler_logger.info(f"Starting download: {url}")
             try:
@@ -138,12 +175,12 @@ class AsyncCrawler:
             per_domain_limit=max(1, self.max_concurrent // 2),
         )
 
-        # Initialize robots parser if respect_robots is enabled (day4)
+        # Initialize robots parser if respect_robots is enabled (day 4)
         if respect_robots and self._robots_parser is None:
             self._robots_parser = RobotsParser()
             self._respect_robots = True
 
-        # Track last request time per domain for crawl-delay enforcement (day4)
+        # Track last request time per domain for crawl-delay enforcement (day 4)
         last_request_time: dict[str, float] = {}
 
         async def worker() -> None:
@@ -158,7 +195,7 @@ class AsyncCrawler:
                 try:
                     if url in self.visited_urls:
                         continue
-                    # Check robots.txt before crawling (day4)
+                    # Check robots.txt before crawling (day 4)
                     if self._respect_robots and self._robots_parser is not None:
                         try:
                             base_url = f"{urlparse(url).scheme}://{domain}"
