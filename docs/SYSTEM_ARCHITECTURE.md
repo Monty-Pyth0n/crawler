@@ -60,6 +60,9 @@ The central class of the crawler. Manages HTTP sessions, request execution, HTML
 - `max_concurrent: int = 10` — maximum number of concurrent requests
 - `requests_per_second: float | None = None` — rate limit (enables `RateLimiter` when not `None`)
 - `per_domain: bool = True` — whether rate limiting is per-domain or global
+- `user_agent: str = "*"` — User-Agent sent as the `User-Agent` header on every request
+- `user_agents: list[str] | None = None` — optional list of agents for rotation
+- `rotate_user_agent: bool = False` — whether to cycle through `user_agents` per request
 
 **Public methods:**
 - `async fetch_url(url: str) -> str` — downloads a single page; applies rate limiting; handles `aiohttp.ClientResponseError`, `asyncio.TimeoutError`, `aiohttp.ClientError` by wrapping them in `HttpError`, `CrawlerTimeoutError`, `NetworkError` respectively
@@ -82,6 +85,15 @@ The central class of the crawler. Manages HTTP sessions, request execution, HTML
 - `_rate_limiter: RateLimiter | None` — rate limiter (created only if `requests_per_second` is not `None`)
 - `_robots_parser: RobotsParser | None` — robots parser (lazily created when `respect_robots=True`)
 - `_respect_robots: bool` — whether robots.txt is respected during crawling
+
+**Rate monitoring state (day 4, task 7):**
+- `_request_count: int` — total successful requests made
+- `_request_times: list[float]` — timestamps of successful requests (capped at 1000)
+- `_delay_samples: list[float]` — inter-request delay samples (capped at 1000)
+- `_robots_blocked_count: int` — number of URLs blocked by robots.txt
+
+**Additional public methods:**
+- `get_monitoring_stats() -> dict` — returns `{"request_count", "request_rate_per_second", "average_delay_seconds", "robots_blocked_count"}`
 
 ### 3.2 CrawlerQueue
 
