@@ -78,6 +78,12 @@ class AsyncCrawler:
         self.jitter = jitter
         # Track error count per domain for exponential backoff (day 4)
         self._error_count: dict[str, int] = {}
+        # Rate monitoring state (day 4, task 7)
+        self._request_count = 0
+        self._request_times: list[float] = []
+        self._delay_samples: list[float] = []
+        self._robots_blocked_count = 0
+        self._max_samples = 1000  # cap to avoid unbounded growth
 
     async def _get_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
@@ -121,6 +127,7 @@ class AsyncCrawler:
                     if not self._robots_parser.can_fetch(url, user_agent):
                         crawler_logger.warning(f"Blocked by robots.txt: {url}")
                         self.failed_urls[url] = "Blocked by robots.txt"
+                        self._robots_blocked_count += 1
                         raise PermissionError(f"Blocked by robots.txt: {url}")
                     # Apply crawl-delay from robots.txt
                     crawl_delay = self._robots_parser.get_crawl_delay_for_domain(domain)
@@ -168,6 +175,16 @@ class AsyncCrawler:
 
                 self._last_request_time[domain] = time.monotonic()
 
+            # Record inter-request delay for monitoring (day 4, task 7)
+            now = time.monotonic()
+            last_time = self._last_request_time.get(domain, 0)
+            if last_time > 0:
+                delay = now - last_time
+                self._delay_samples.append(delay)
+                if len(self._delay_samples) > self._max_samples:
+                    self._delay_samples = self._delay_samples[-self._max_samples:]
+            self._last_request_time[domain] = now
+
             session = await self._get_session()
             crawler_logger.info(f"Starting download: {url} (User-Agent: {user_agent})")
             try:
@@ -180,6 +197,11 @@ class AsyncCrawler:
                     crawler_logger.info(f"Download completed: {url}")
                     # Reset error count on success
                     self._error_count[domain] = 0
+                    # Record request for monitoring (day 4, task 7)
+                    self._request_count += 1
+                    self._request_times.append(now)
+                    if len(self._request_times) > self._max_samples:
+                        self._request_times = self._request_times[-self._max_samples:]
                     return text
             except aiohttp.ClientResponseError as exc:
                 crawler_logger.error(f"HTTP error for {url}: {type(exc).__name__}")
@@ -209,6 +231,33 @@ class AsyncCrawler:
     async def close(self) -> None:
         if self._session is not None and not self._session.closed:
             await self._session.close()
+
+    def get_monitoring_stats(self) -> dict:
+        """Return rate monitoring statistics (day 4, task 7).
+
+        Computes:
+        - request_count: total successful requests made
+        - request_rate_per_second: requests per second over the last 60 seconds
+        - average_delay_seconds: average inter-request delay across samples
+        - robots_blocked_count: number of URLs blocked by robots.txt
+        """
+        now = time.monotonic()
+        recent = [
+            t for t in self._request_times if now - t <= 60.0
+        ]
+        request_rate = len(recent) / 60.0 if recent else 0.0
+
+        if self._delay_samples:
+            average_delay = sum(self._delay_samples) / len(self._delay_samples)
+        else:
+            average_delay = 0.0
+
+        return {
+            "request_count": self._request_count,
+            "request_rate_per_second": round(request_rate, 4),
+            "average_delay_seconds": round(average_delay, 6),
+            "robots_blocked_count": self._robots_blocked_count,
+        }
 
     # add from day 2: HTML Parsing and Data Extraction
     async def fetch_and_parse(self, url: str) -> dict:
@@ -278,6 +327,7 @@ class AsyncCrawler:
                                     f"Blocked by robots.txt: {url}"
                                 )
                                 self.failed_urls[url] = "Blocked by robots.txt"
+                                self._robots_blocked_count += 1
                                 queue.mark_failed(url, "Blocked by robots.txt")
                                 continue
                             # Apply crawl-delay from robots.txt
