@@ -26,6 +26,8 @@ class AsyncCrawler:
         per_domain: bool = True,
         respect_robots: bool = False,
         user_agent: str = "*",
+        user_agents: list[str] | None = None,
+        rotate_user_agent: bool = False,
         min_delay: float = 0.0,
         jitter: float = 0.0,
     ):
@@ -52,6 +54,18 @@ class AsyncCrawler:
                 requests_per_second=requests_per_second,
                 per_domain=per_domain,
             )
+        # User-Agent (day 4)
+        self.user_agent = user_agent
+        self.rotate_user_agent = rotate_user_agent
+        self._user_agent_index = 0
+        self._user_agent_lock = asyncio.Lock()
+        if user_agents is not None:
+            self._user_agents: list[str] | None = list(user_agents)
+        elif rotate_user_agent:
+            self._user_agents = [user_agent]
+        else:
+            self._user_agents = None
+
         # Robots parser (day 4)
         self._respect_robots = respect_robots
         self._robots_parser: RobotsParser | None = None
@@ -77,9 +91,23 @@ class AsyncCrawler:
             )
         return self._session
 
+    async def _get_user_agent(self) -> str:
+        """Return the User-Agent to use for the next request.
+
+        If rotation is enabled, cycle through the configured user agents.
+        Otherwise return the single configured user agent.
+        """
+        if self.rotate_user_agent and self._user_agents:
+            async with self._user_agent_lock:
+                ua = self._user_agents[self._user_agent_index % len(self._user_agents)]
+                self._user_agent_index += 1
+                return ua
+        return self.user_agent
+
     async def fetch_url(self, url: str) -> str:
         async with self._semaphore:
             domain = urlparse(url).netloc
+            user_agent = await self._get_user_agent()
 
             # Apply rate limit before making the request (day 4)
             if self._rate_limiter is not None:
@@ -90,10 +118,7 @@ class AsyncCrawler:
                 base_url = f"{urlparse(url).scheme}://{domain}"
                 try:
                     await self._robots_parser.fetch_robots(base_url)
-                    if not self._robots_parser.can_fetch(
-                        url,
-                        self._robots_parser.user_agent
-                    ):
+                    if not self._robots_parser.can_fetch(url, user_agent):
                         crawler_logger.warning(f"Blocked by robots.txt: {url}")
                         self.failed_urls[url] = "Blocked by robots.txt"
                         raise PermissionError(f"Blocked by robots.txt: {url}")
@@ -144,9 +169,12 @@ class AsyncCrawler:
                 self._last_request_time[domain] = time.monotonic()
 
             session = await self._get_session()
-            crawler_logger.info(f"Starting download: {url}")
+            crawler_logger.info(f"Starting download: {url} (User-Agent: {user_agent})")
             try:
-                async with session.get(url) as response:
+                async with session.get(
+                    url,
+                    headers={"User-Agent": user_agent}
+                ) as response:
                     response.raise_for_status()
                     text = await response.text()
                     crawler_logger.info(f"Download completed: {url}")
@@ -245,7 +273,7 @@ class AsyncCrawler:
                         try:
                             base_url = f"{urlparse(url).scheme}://{domain}"
                             await self._robots_parser.fetch_robots(base_url)
-                            if not self._robots_parser.can_fetch(url):
+                            if not self._robots_parser.can_fetch(url, self.user_agent):
                                 crawler_logger.warning(
                                     f"Blocked by robots.txt: {url}"
                                 )
