@@ -8,6 +8,7 @@ from src.exceptions import (
     CrawlerTimeoutError,
     HttpError,
     NetworkError,
+    PermanentError,
     TransientError,
 )
 from src.models import AsyncCrawler
@@ -760,11 +761,9 @@ def test_min_delay_respected():
             await crawler.close()
     asyncio.run(_test())
 
-
 # ======================================
 # Day 5: Error Handling and Automatic Retries
 # ======================================
-
 
 def test_retry_strategy_success_first_attempt():
     """Test that a successful callable is returned without retries."""
@@ -960,11 +959,6 @@ def test_retry_strategy_per_type_invalid_backoff_factor():
         )
 
 
-# ======================================
-# Day 5: Circuit Breaker (Task 7)
-# ======================================
-
-
 def test_circuit_breaker_closed_by_default():
     """A fresh circuit breaker starts in CLOSED state and allows requests."""
     cb = CircuitBreaker()
@@ -1129,11 +1123,6 @@ def test_circuit_breaker_invalid_threshold():
         CircuitBreaker(half_open_max_calls=0)
 
 
-# ======================================
-# Day 5: Circuit Breaker integration with AsyncCrawler
-# ======================================
-
-
 def test_async_crawler_circuit_breaker_blocks_domain():
     """AsyncCrawler with circuit breaker blocks requests to a failing domain."""
     from unittest.mock import MagicMock
@@ -1165,4 +1154,92 @@ def test_async_crawler_circuit_breaker_blocks_domain():
             await crawler.close()
 
     asyncio.run(_run())
+
+
+def test_retry_on_timeout() -> None:
+    """Test retries on timeouts."""
+    calls: list[int] = []
+
+    async def flaky() -> str:
+        calls.append(1)
+        if len(calls) < 2:
+            raise CrawlerTimeoutError("timeout")
+        return "ok"
+
+    strategy = RetryStrategy(
+        max_retries=5, backoff_factor=0.0, retry_on=[CrawlerTimeoutError]
+    )
+    result = asyncio.run(strategy.execute_with_retry(flaky))
+    assert result == "ok"
+    assert len(calls) == 2
+
+
+def test_retry_on_503() -> None:
+    """Test retries on 503 Service Unavailable."""
+    calls: list[int] = []
+
+    async def flaky() -> str:
+        calls.append(1)
+        if len(calls) < 2:
+            raise TransientError("503 Service Unavailable")
+        return "ok"
+
+    strategy = RetryStrategy(
+        max_retries=5, backoff_factor=0.0, retry_on=[TransientError]
+    )
+    result = asyncio.run(strategy.execute_with_retry(flaky))
+    assert result == "ok"
+    assert len(calls) == 2
+
+
+def test_404_not_retried() -> None:
+    """Verify that 404 errors are not retried (PermanentError)."""
+    calls: list[int] = []
+
+    async def fail_404() -> str:
+        calls.append(1)
+        raise PermanentError("404 Not Found")
+
+    strategy = RetryStrategy(
+        max_retries=3, backoff_factor=0.0, retry_on=[TransientError]
+    )
+    with pytest.raises(PermanentError):
+        asyncio.run(strategy.execute_with_retry(fail_404))
+    assert len(calls) == 1  # no retries for permanent errors
+
+
+def test_error_statistics_tracked() -> None:
+    """Verify error statistics are tracked correctly."""
+    strategy = RetryStrategy(max_retries=3, backoff_factor=0.0)
+
+    async def flaky() -> str:
+        raise TransientError("always fails")
+
+    with pytest.raises(TransientError):
+        asyncio.run(strategy.execute_with_retry(flaky))
+
+    stats = strategy.stats.snapshot()
+    assert stats["total_attempts"] == 4  # 1 initial + 3 retries
+    assert stats["total_errors"] == 4
+    assert stats["errors_by_type"]["TransientError"] == 4
+    assert stats["successful_retries"] == 0
+
+
+def test_successful_retries_statistic() -> None:
+    """Verify successful retries are counted in statistics."""
+    calls: list[int] = []
+
+    async def flaky() -> str:
+        calls.append(1)
+        if len(calls) < 3:
+            raise NetworkError("temporary")
+        return "ok"
+
+    strategy = RetryStrategy(max_retries=5, backoff_factor=0.0)
+    result = asyncio.run(strategy.execute_with_retry(flaky))
+    assert result == "ok"
+    stats = strategy.stats.snapshot()
+    assert stats["total_attempts"] == 3
+    assert stats["total_errors"] == 2
+    assert stats["successful_retries"] == 1
 
