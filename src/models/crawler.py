@@ -389,21 +389,19 @@ class AsyncCrawler:
                         )
                 finally:
                     semaphore_manager.release(domain)
+                    queue.task_done()
 
         workers = [
             asyncio.create_task(worker()) for _ in range(self.max_concurrent)
         ]
 
-        # Wait until max_pages reached or queue is empty and all workers are idle
+        # Wait until max_pages reached or all tasks are done
         while len(results) < max_pages:
-            stats = queue.get_stats()
-            if stats["queued"] == 0:
-                # Give workers a moment to finish current tasks and check queue again
-                await asyncio.sleep(0.2)
-                stats = queue.get_stats()
-                if stats["queued"] == 0:
-                    break
-            await asyncio.sleep(0.1)
+            try:
+                await asyncio.wait_for(queue.join(), timeout=0.1)
+                break
+            except asyncio.TimeoutError:
+                continue
 
         # Signal workers to stop and wait for them
         queue.close()
@@ -454,10 +452,26 @@ class CrawlerQueue:
         self._in_queue: set[str] = set()
         self._url_depths: dict[str, int] = {}
         self._closed = False
+        self._unfinished_tasks = 0
+        self._all_done = asyncio.Event()
+        self._all_done.set()
 
     def close(self) -> None:
         self._closed = True
         self._event.set()
+        if self._unfinished_tasks == 0:
+            self._all_done.set()
+
+    def task_done(self) -> None:
+        """Mark one previously retrieved task as done."""
+        if self._unfinished_tasks > 0:
+            self._unfinished_tasks -= 1
+        if self._unfinished_tasks == 0:
+            self._all_done.set()
+
+    async def join(self) -> None:
+        """Block until all items in the queue have been processed."""
+        await self._all_done.wait()
 
     def add_url(self, url: str, priority: int = 0, depth: int = 0) -> None:
         if url in self._in_queue or url in self._processed:
@@ -466,6 +480,8 @@ class CrawlerQueue:
         heapq.heappush(self._heap, (priority, self._counter, url))
         self._in_queue.add(url)
         self._url_depths[url] = depth
+        self._unfinished_tasks += 1
+        self._all_done.clear()
         self._event.set()
 
     def get_url_depth(self, url: str) -> int:
