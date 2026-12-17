@@ -2,7 +2,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from typing import Any, TypeVar
 
-from ..logger import crawler_logger
+from ..logger import error_logger
 
 # ======================================
 # Day 5: Error Handling and Automatic Retries
@@ -107,35 +107,60 @@ class RetryStrategy:
             BaseException: The last exception raised by ``coro`` when all
                 attempts have been exhausted or the error is not retryable.
         """
-        last_exception: BaseException | None = None
         attempt = 0
         while True:
             try:
-                return await coro(*args, **kwargs)
-            except Exception as exc:  # noqa: BLE001 - retry policy is caller-configured
-                last_exception = exc
+                result = await coro(*args, **kwargs)
+            except Exception as exc:
                 max_retries = self._max_retries_for(exc)
                 is_last_attempt = attempt >= max_retries
+                # Extract a URL from the call arguments, if present, for
+                # detailed error logging
+                url = next(
+                    (
+                        str(a)
+                        for a in args
+                        if isinstance(a, str) and a.startswith(("http://", "https://"))
+                    ),
+                    "",
+                )
                 if not self._should_retry(exc) or is_last_attempt:
-                    crawler_logger.error(
-                        "RetryStrategy: giving up after %s attempt(s): %s",
+                    error_logger.error(
+                        "RetryStrategy: giving up after %s attempt(s) for %s; "
+                        "error_type=%s; error=%s; final_result=failure",
                         attempt + 1,
+                        url or "<unknown>",
+                        type(exc).__name__,
                         exc,
                     )
                     raise
                 delay = self._backoff_delay(attempt, exc)
-                crawler_logger.warning(
-                    "RetryStrategy: attempt %s/%s failed with %s: %s; "
-                    "retrying in %.2fs",
+                error_logger.warning(
+                    "RetryStrategy: attempt %s/%s for %s failed; "
+                    "error_type=%s; error=%s; retrying in %.2fs",
                     attempt + 1,
                     max_retries + 1,
+                    url or "<unknown>",
                     type(exc).__name__,
                     exc,
                     delay,
                 )
                 await asyncio.sleep(delay)
                 attempt += 1
-        # Defensive: the loop always returns or raises above.
-        if last_exception is not None:
-            raise last_exception
-        raise RuntimeError("RetryStrategy exited without a result or exception")
+            else:
+                # Successful attempt — log final result
+                url = next(
+                    (
+                        str(a)
+                        for a in args
+                        if isinstance(a, str) and a.startswith(("http://", "https://"))
+                    ),
+                    "",
+                )
+                error_logger.info(
+                    "RetryStrategy: succeeded for %s on attempt %s; "
+                    "final_result=success",
+                    url or "<unknown>",
+                    attempt + 1,
+                )
+                return result
