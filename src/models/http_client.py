@@ -117,7 +117,8 @@ class HttpClient:
 
         If a :class:`RetryStrategy` is configured, transient errors are
         retried according to the strategy. Permanent errors are raised
-        immediately without retry.
+        immediately without retry. On each retry attempt the request timeout
+        is increased to give slow responses more time to complete.
 
         Args:
             method: HTTP method (e.g. ``"GET"``, ``"POST"``).
@@ -131,9 +132,25 @@ class HttpClient:
             CrawlerError: On HTTP error, timeout, or network failure.
         """
         if self.retry_strategy is not None:
+            attempt = 0
+
+            async def _request_with_timeout_increase() -> str:
+                nonlocal attempt
+                call_kwargs = dict(kwargs)
+                if attempt > 0:
+                    # Increase timeout on each retry to allow slow responses
+                    # more time to complete on subsequent attempts.
+                    call_kwargs["timeout"] = aiohttp.ClientTimeout(
+                        connect=self._timeout.connect + (attempt * 10),
+                        sock_read=self._timeout.sock_read + (attempt * 10),
+                        total=self._timeout.total + (attempt * 30),
+                    )
+                attempt += 1
+                return await self._request_once(method, url, **call_kwargs)
+
             try:
                 return await self.retry_strategy.execute_with_retry(
-                    self._request_once, method, url, **kwargs
+                    _request_with_timeout_increase
                 )
             except (TransientError, PermanentError, HttpError):
                 raise
