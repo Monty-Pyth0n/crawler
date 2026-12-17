@@ -7,3 +7,4 @@ logging.basicConfig(
 
 crawler_logger = logging.getLogger("crawler")
 parser_logger = logging.getLogger("html_parser")
+error_logger = logging.getLogger("crawler.errors")
