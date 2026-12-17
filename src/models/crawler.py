@@ -291,6 +291,7 @@ class AsyncCrawler:
         start_time = time.time()
         processed = 0
         results_lock = asyncio.Lock()
+        max_pages_reached = asyncio.Event()
 
         semaphore_manager = SemaphoreManager(
             global_limit=self.max_concurrent,
@@ -311,6 +312,10 @@ class AsyncCrawler:
                 url = await queue.get_next()
                 if url is None:
                     break
+                # Stop processing if max_pages limit is reached
+                if max_pages_reached.is_set():
+                    queue.task_done()
+                    continue
                 depth = queue.get_url_depth(url)
                 domain = urlparse(url).netloc
                 await semaphore_manager.acquire(domain)
@@ -354,6 +359,9 @@ class AsyncCrawler:
                             self.processed_urls[url] = parsed
                             results.append(parsed)
                             processed += 1
+                            # Check if max_pages limit is reached
+                            if processed >= max_pages:
+                                max_pages_reached.set()
                             # Display progress in real time
                             display_progress(
                                 processed=processed,
@@ -361,7 +369,7 @@ class AsyncCrawler:
                                 error_count=len(self.failed_urls),
                                 start_time=start_time,
                             )
-                        if depth < max_depth:
+                        if depth < max_depth and not max_pages_reached.is_set():
                             for link in parsed["links"]:
                                 if (
                                     link not in self.visited_urls
