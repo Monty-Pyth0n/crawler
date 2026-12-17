@@ -3,6 +3,9 @@ import time
 
 from ..logger import crawler_logger
 
+# ======================================
+# Day 4: Rate Limiting and Politeness Rules
+# ======================================
 
 class RateLimiter:
     """Async rate limiter that restricts request frequency.

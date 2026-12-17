@@ -7,6 +7,9 @@ import aiohttp
 from ..exceptions import CrawlerTimeoutError, HttpError, NetworkError
 from ..logger import crawler_logger
 
+# ======================================
+# Day 4: Rate Limiting and Politeness Rules
+# ======================================
 
 class RobotsParser:
     """
