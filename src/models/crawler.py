@@ -6,7 +6,13 @@ from urllib.parse import urlparse
 
 import aiohttp
 
-from ..exceptions import CrawlerTimeoutError, HttpError, NetworkError
+from ..exceptions import (
+    CrawlerTimeoutError,
+    HttpError,
+    NetworkError,
+    PermanentError,
+    TransientError,
+)
 from ..logger import crawler_logger
 from ..utilis import display_progress, display_summary
 from .crawler_queue import CrawlerQueue
@@ -236,7 +242,16 @@ class AsyncCrawler:
                             )
                         return text
                 except aiohttp.ClientResponseError as exc:
-                    crawler_logger.error(f"HTTP error for {url}: {type(exc).__name__}")
+                    status = exc.status
+                    crawler_logger.error(f"HTTP error for {url}: {status}")
+                    if status in {429, 500, 503}:
+                        raise TransientError(
+                            f"HTTP {status} for {url}: {exc}"
+                        ) from exc
+                    if status in {401, 403, 404}:
+                        raise PermanentError(
+                            f"HTTP {status} for {url}: {exc}"
+                        ) from exc
                     raise HttpError(f"HTTP error for {url}: {exc}") from exc
                 except asyncio.TimeoutError as exc:
                     crawler_logger.error(f"Timeout for {url}: {type(exc).__name__}")
