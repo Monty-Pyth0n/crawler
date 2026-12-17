@@ -1,5 +1,4 @@
 import asyncio
-import heapq
 import random
 import ssl
 import time
@@ -10,9 +9,11 @@ import aiohttp
 from ..exceptions import CrawlerTimeoutError, HttpError, NetworkError
 from ..logger import crawler_logger
 from ..utilis import display_progress, display_summary
+from .crawler_queue import CrawlerQueue
 from .html_parser import HTMLParser
 from .rate_limiter import RateLimiter
 from .robots_parser import RobotsParser
+from .semaphore_manager import SemaphoreManager
 
 # ======================================
 # Day 1: Basic Asynchronous HTTP Client
@@ -100,6 +101,7 @@ class AsyncCrawler:
             )
         return self._session
 
+    #add from day 4: Rate Limiting and Politeness Rules
     async def _get_user_agent(self) -> str:
         """Return the User-Agent to use for the next request.
 
@@ -113,7 +115,7 @@ class AsyncCrawler:
                 return ua
         return self.user_agent
 
-    #add from day 4: Rate Limiting and Politeness Rules
+    #add from day 4
     async def _get_domain_lock(self, domain: str) -> asyncio.Lock:
         """Return a per-domain lock for protecting _last_request_time access."""
         async with self._domain_locks_lock:
@@ -253,6 +255,7 @@ class AsyncCrawler:
         if self._session is not None and not self._session.closed:
             await self._session.close()
 
+    # add from day 4
     def get_monitoring_stats(self) -> dict:
         """Return rate monitoring statistics (day 4).
 
@@ -476,107 +479,3 @@ class AsyncCrawler:
             if not matched:
                 return False
         return True
-
-# ======================================
-# Day 3: Managing Concurrency and Queues
-# ======================================
-
-class CrawlerQueue:
-    def __init__(self) -> None:
-        self._heap: list[tuple[int, int, str]] = []
-        self._counter = 0
-        self._lock = asyncio.Lock()
-        self._event = asyncio.Event()
-        self._processed: set[str] = set()
-        self._failed: dict[str, str] = {}
-        self._in_queue: set[str] = set()
-        self._url_depths: dict[str, int] = {}
-        self._closed = False
-        self._unfinished_tasks = 0
-        self._all_done = asyncio.Event()
-        self._all_done.set()
-
-    def close(self) -> None:
-        self._closed = True
-        self._event.set()
-        if self._unfinished_tasks == 0:
-            self._all_done.set()
-
-    def task_done(self) -> None:
-        """Mark one previously retrieved task as done."""
-        if self._unfinished_tasks > 0:
-            self._unfinished_tasks -= 1
-        if self._unfinished_tasks == 0:
-            self._all_done.set()
-
-    async def join(self) -> None:
-        """Block until all items in the queue have been processed."""
-        await self._all_done.wait()
-
-    def add_url(self, url: str, priority: int = 0, depth: int = 0) -> None:
-        if url in self._in_queue or url in self._processed:
-            return
-        self._counter += 1
-        heapq.heappush(self._heap, (priority, self._counter, url))
-        self._in_queue.add(url)
-        self._url_depths[url] = depth
-        self._unfinished_tasks += 1
-        self._all_done.clear()
-        self._event.set()
-
-    def get_url_depth(self, url: str) -> int:
-        return self._url_depths.get(url, 0)
-
-    async def get_next(self) -> str | None:
-        while True:
-            async with self._lock:
-                if self._heap:
-                    _, _, url = heapq.heappop(self._heap)
-                    self._in_queue.discard(url)
-                    return url
-                if self._closed:
-                    return None
-                self._event.clear()
-            await self._event.wait()
-
-    def mark_processed(self, url: str) -> None:
-        self._processed.add(url)
-
-    def mark_failed(self, url: str, error: str) -> None:
-        self._failed[url] = error
-
-    def get_stats(self) -> dict:
-        return {
-            "queued": len(self._heap),
-            "processed": len(self._processed),
-            "failed": len(self._failed),
-        }
-
-
-class SemaphoreManager:
-    def __init__(self, global_limit: int = 10, per_domain_limit: int = 2) -> None:
-        self._global_semaphore = asyncio.Semaphore(global_limit)
-        self._per_domain_limit = per_domain_limit
-        self._domain_semaphores: dict[str, asyncio.Semaphore] = {}
-        self._lock = asyncio.Lock()
-        self._active_tasks = 0
-
-    def _get_domain_semaphore(self, domain: str) -> asyncio.Semaphore:
-        if domain not in self._domain_semaphores:
-            self._domain_semaphores[domain] = asyncio.Semaphore(self._per_domain_limit)
-        return self._domain_semaphores[domain]
-
-    async def acquire(self, domain: str) -> None:
-        await self._global_semaphore.acquire()
-        domain_semaphore = self._get_domain_semaphore(domain)
-        await domain_semaphore.acquire()
-        self._active_tasks += 1
-
-    def release(self, domain: str) -> None:
-        self._global_semaphore.release()
-        domain_semaphore = self._get_domain_semaphore(domain)
-        domain_semaphore.release()
-        self._active_tasks -= 1
-
-    def get_active_count(self) -> int:
-        return self._active_tasks
