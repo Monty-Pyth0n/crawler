@@ -140,10 +140,25 @@ class HttpClient:
                 if attempt > 0:
                     # Increase timeout on each retry to allow slow responses
                     # more time to complete on subsequent attempts.
+                    base_connect = (
+                        self._timeout.connect
+                        if self._timeout.connect is not None
+                        else 10
+                    )
+                    base_sock_read = (
+                        self._timeout.sock_read
+                        if self._timeout.sock_read is not None
+                        else 10
+                    )
+                    base_total = (
+                        self._timeout.total
+                        if self._timeout.total is not None
+                        else 30
+                    )
                     call_kwargs["timeout"] = aiohttp.ClientTimeout(
-                        connect=self._timeout.connect + (attempt * 10),
-                        sock_read=self._timeout.sock_read + (attempt * 10),
-                        total=self._timeout.total + (attempt * 30),
+                        connect=base_connect + (attempt * 10),
+                        sock_read=base_sock_read + (attempt * 10),
+                        total=base_total + (attempt * 30),
                     )
                 attempt += 1
                 return await self._request_once(method, url, **call_kwargs)
