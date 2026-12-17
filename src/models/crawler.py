@@ -242,6 +242,7 @@ class AsyncCrawler:
                             )
                         return text
                 except aiohttp.ClientResponseError as exc:
+                    # add from day 5: Error Handling and Automatic Retries
                     status = exc.status
                     crawler_logger.error(f"HTTP error for {url}: {status}")
                     if status in {429, 500, 503}:
