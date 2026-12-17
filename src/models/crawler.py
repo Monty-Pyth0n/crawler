@@ -7,6 +7,7 @@ from urllib.parse import urlparse
 import aiohttp
 
 from ..exceptions import (
+    CircuitBreakerOpenError,
     CrawlerTimeoutError,
     HttpError,
     NetworkError,
@@ -15,6 +16,7 @@ from ..exceptions import (
 )
 from ..logger import crawler_logger
 from ..utilis import display_progress, display_summary
+from .circuit_breaker import CircuitBreaker
 from .crawler_queue import CrawlerQueue
 from .html_parser import HTMLParser
 from .rate_limiter import RateLimiter
@@ -39,6 +41,7 @@ class AsyncCrawler:
         min_delay: float = 0.0,
         jitter: float = 0.0,
         retry_strategy: RetryStrategy | None = None,
+        circuit_breaker: CircuitBreaker | None = None,
     ):
         self.max_concurrent = max_concurrent
         self._session: aiohttp.ClientSession | None = None
@@ -98,6 +101,8 @@ class AsyncCrawler:
         self._max_samples = 1000  # cap to avoid unbounded growth
         # Retry strategy (day 5)
         self.retry_strategy: RetryStrategy | None = retry_strategy
+        # Circuit breaker (day 5)
+        self.circuit_breaker: CircuitBreaker | None = circuit_breaker
 
     async def _get_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
@@ -263,19 +268,25 @@ class AsyncCrawler:
                     )
                     raise NetworkError(f"Network error for {url}: {exc}") from exc
 
-            if self.retry_strategy is not None:
-                # Automatic retries when fetching fails (day 5)
-                try:
+            async def _execute_fetch() -> str:
+                """Execute the fetch, applying retry strategy if configured."""
+                if self.retry_strategy is not None:
+                    # Automatic retries when fetching fails (day 5)
                     return await self.retry_strategy.execute_with_retry(_fetch_once)
-                except (HttpError, CrawlerTimeoutError, NetworkError):
-                    self._error_count[domain] = self._error_count.get(domain, 0) + 1
-                    raise
-            else:
-                try:
-                    return await _fetch_once()
-                except (HttpError, CrawlerTimeoutError, NetworkError):
-                    self._error_count[domain] = self._error_count.get(domain, 0) + 1
-                    raise
+                return await _fetch_once()
+
+            try:
+                if self.circuit_breaker is not None:
+                    # Circuit breaker blocks domains with high error rates (day 5)
+                    return await self.circuit_breaker.call(domain, _execute_fetch)
+                return await _execute_fetch()
+            except (HttpError, CrawlerTimeoutError, NetworkError):
+                self._error_count[domain] = self._error_count.get(domain, 0) + 1
+                raise
+            except CircuitBreakerOpenError:
+                # Domain blocked by circuit breaker; do not increment the
+                # legacy per-domain error counter.
+                raise
 
     async def fetch_urls(self, urls: list[str]) -> dict[str, str]:
         tasks = [self.fetch_url(url) for url in urls]
