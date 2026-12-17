@@ -327,7 +327,7 @@ class AsyncCrawler:
             "request_rate_per_second": round(request_rate, 4),
             "average_delay_seconds": round(average_delay, 6),
             "robots_blocked_count": self._robots_blocked_count,
-        }
+        } | (self.retry_strategy.stats.snapshot() if self.retry_strategy else {})
 
     # add from day 2: HTML Parsing and Data Extraction
     async def fetch_and_parse(self, url: str) -> dict:
