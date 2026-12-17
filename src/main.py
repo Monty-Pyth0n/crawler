@@ -8,6 +8,9 @@ sys.path.insert(0, "d:\\Git\\crawler")
 
 from src.logger import crawler_logger
 from src.models import AsyncCrawler
+from src.models.circuit_breaker import CircuitBreaker
+from src.models.retry_strategy import RetryStrategy, RetryStats
+from src.exceptions import TransientError, NetworkError, PermanentError
 
 # ======================================
 # ------ Asynchronous Web Crawler ------
@@ -137,7 +140,7 @@ async def main() -> None:
         # max_depth=2 limits crawling to 2 levels deep
         print("--- Starting crawl of example.com with max_depth=2, max_pages=10...---")
         print("=" * 60)
-        results = await crawler.crawl(
+        crawl_results = await crawler.crawl(
             start_urls=["https://example.com"],
             max_pages=10,
             max_depth=2,
@@ -148,20 +151,20 @@ async def main() -> None:
 
         print("=" * 60)
         print("\nFinal Results:")
-        print(f"  Processed pages: {len(results)}")
+        print(f"  Processed pages: {len(crawl_results)}")
         print(f"  Visited URLs: {len(crawler.visited_urls)}")
         print(f"  Errors: {len(crawler.failed_urls)}")
 
         # Save all discovered data to file (parsed by HTMLParser)
         output_path = Path("crawl_results.json")
         with open(output_path, "w", encoding="utf-8") as f:
-            json.dump(results, f, ensure_ascii=False, indent=2)
+            json.dump(crawl_results, f, ensure_ascii=False, indent=2)
 
         print(f"  Data saved to: {output_path.resolve()}")
 
         # Print summary of first result if available
-        if results:
-            first = results[0]
+        if crawl_results:
+            first = crawl_results[0]
             print("\nSample page data (extracted by HTMLParser):")
             print(f"  URL:         {first.get('url')}")
             print(f"  Title:       {first.get('title', 'N/A')}")
@@ -217,7 +220,7 @@ async def main() -> None:
     start_time = time.perf_counter()
 
     try:
-        results = await crawler.crawl(
+        crawl_results = await crawler.crawl(
             start_urls=urls,
             max_pages=len(urls),
             max_depth=1,
@@ -228,7 +231,7 @@ async def main() -> None:
 
         # --- Crawl results ---
         print("\n--- Crawl Results ---")
-        print(f"  Pages processed : {len(results)}")
+        print(f"  Pages processed : {len(crawl_results)}")
         print(f"  URLs visited    : {len(crawler.visited_urls)}")
         print(f"  Errors / blocked: {len(crawler.failed_urls)}")
         print(f"  Elapsed time    : {elapsed:.2f} sec")
@@ -257,9 +260,9 @@ async def main() -> None:
         print(f"  Robots.txt blocked   : {stats['robots_blocked_count']}")
 
         # --- Sample crawled results ---
-        if results:
+        if crawl_results:
             print("\n--- Sample Crawled Pages ---")
-            for i, result in enumerate(results[:4], 1):
+            for i, result in enumerate(crawl_results[:4], 1):
                 title = result.get("metadata", {}).get("title", "N/A")
                 text_len = len(result.get("text", ""))
                 links_cnt = len(result.get("links", []))
@@ -271,12 +274,90 @@ async def main() -> None:
         # --- Save results to file ---
         output_path = Path("day4_demo_results.json")
         with open(output_path, "w", encoding="utf-8") as f:
-            json.dump(results, f, ensure_ascii=False, indent=2)
+            json.dump(crawl_results, f, ensure_ascii=False, indent=2)
         print(f"\n  Full results saved to: {output_path.resolve()}")
 
     finally:
         await crawler.close()
 
+    # day5
+    print("\n===============================")
+    print("Error Handling and Automatic Retries")
+    print("===============================\n")
+
+    print("--- Error Handling Setup ---\n")
+
+    retry_strategy = RetryStrategy(
+        max_retries=3,
+        backoff_factor=2.0,
+        retry_on=[TransientError, NetworkError],
+    )
+
+    circuit_breaker = CircuitBreaker(
+        failure_threshold=0.5,
+        recovery_timeout=5.0,
+    )
+
+    crawler = AsyncCrawler(
+        max_concurrent=5,
+        retry_strategy=retry_strategy,
+        circuit_breaker=circuit_breaker,
+    )
+
+    # URLs exercising different error types:
+    # - 503 (transient, retryable)
+    # - 404 (permanent, not retryable)
+    # - nonexistent domain (network error, retryable)
+    demo_urls = [
+        "https://httpbin.org/status/503",
+        "https://httpbin.org/status/404",
+        "https://nonexistent.invalid.domain",
+        "https://example.com",
+    ]
+
+    print("  Retry strategy : max_retries=3, backoff_factor=2.0")
+    print(f"  Retry on       : {[e.__name__ for e in (retry_strategy.retry_on or [])]}")
+    print("  Circuit breaker: failure_threshold=0.5, recovery_timeout=5.0s")
+    print(f"  Target URLs    : {demo_urls}\n")
+
+    try:
+        results: list[tuple[str, str | None]] = []
+        for url in demo_urls:
+            try:
+                text = await crawler.fetch_url(url)
+                results.append((url, text))
+                crawler_logger.info(f"[OK] {url} — {len(text)} characters")
+            except Exception as exc:
+                results.append((url, None))
+                crawler_logger.error(
+                    f"[FAIL] {url} — {type(exc).__name__}: {exc}"
+                )
+
+        # --- Display error statistics ---
+        print("\n--- Error Statistics ---")
+        stats = crawler.get_monitoring_stats()
+        retry_stats = retry_strategy.stats.snapshot()
+        print(f"  Total attempts    : {retry_stats['total_attempts']}")
+        print(f"  Total errors      : {retry_stats['total_errors']}")
+        print(f"  Errors by type    : {retry_stats['errors_by_type']}")
+        print(f"  Successful retries: {retry_stats['successful_retries']}")
+        print(f"  Avg retry time    : {retry_stats['average_retry_time_seconds']} sec")
+        print(f"  Permanent URLs    : {retry_stats['permanent_error_urls']}")
+
+        # --- Save error report ---
+        report_path = Path("day5_error_report.json")
+        report = {
+            "retry_strategy": retry_stats,
+            "results": [
+                {"url": url, "success": text is not None}
+                for url, text in results
+            ],
+        }
+        with open(report_path, "w", encoding="utf-8") as f:
+            json.dump(report, f, ensure_ascii=False, indent=2)
+        print(f"\n  Error report saved to: {report_path.resolve()}")
+    finally:
+        await crawler.close()
 
 if __name__ == "__main__":
     asyncio.run(main())
