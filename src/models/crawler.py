@@ -73,6 +73,9 @@ class AsyncCrawler:
             self._robots_parser = RobotsParser(user_agent=user_agent)
         # Track last request time per domain for crawl-delay enforcement (day 4)
         self._last_request_time: dict[str, float] = {}
+        # Per-domain locks to protect _last_request_time from concurrent access (day 4)
+        self._domain_locks: dict[str, asyncio.Lock] = {}
+        self._domain_locks_lock = asyncio.Lock()
         # Configurable delays (day 4)
         self.min_delay = min_delay
         self.jitter = jitter
@@ -110,6 +113,14 @@ class AsyncCrawler:
                 return ua
         return self.user_agent
 
+    #add from day 4: Rate Limiting and Politeness Rules
+    async def _get_domain_lock(self, domain: str) -> asyncio.Lock:
+        """Return a per-domain lock for protecting _last_request_time access."""
+        async with self._domain_locks_lock:
+            if domain not in self._domain_locks:
+                self._domain_locks[domain] = asyncio.Lock()
+            return self._domain_locks[domain]
+
     async def fetch_url(self, url: str) -> str:
         async with self._semaphore:
             domain = urlparse(url).netloc
@@ -132,12 +143,14 @@ class AsyncCrawler:
                     # Apply crawl-delay from robots.txt
                     crawl_delay = self._robots_parser.get_crawl_delay_for_domain(domain)
                     if crawl_delay and crawl_delay > 0:
-                        now = time.monotonic()
-                        last_time = self._last_request_time.get(domain, 0)
-                        elapsed = now - last_time
-                        if elapsed < crawl_delay:
-                            await asyncio.sleep(crawl_delay - elapsed)
-                        self._last_request_time[domain] = time.monotonic()
+                        domain_lock = await self._get_domain_lock(domain)
+                        async with domain_lock:
+                            now = time.monotonic()
+                            last_time = self._last_request_time.get(domain, 0)
+                            elapsed = now - last_time
+                            if elapsed < crawl_delay:
+                                await asyncio.sleep(crawl_delay - elapsed)
+                            self._last_request_time[domain] = time.monotonic()
                 except PermissionError:
                     raise
                 except Exception as exc:
@@ -148,42 +161,50 @@ class AsyncCrawler:
 
             # Apply configurable delays: min_delay + jitter (day 4)
             if self.min_delay > 0 or self.jitter > 0:
-                now = time.monotonic()
-                last_time = self._last_request_time.get(domain, 0)
-                elapsed = now - last_time
+                domain_lock = await self._get_domain_lock(domain)
+                async with domain_lock:
+                    now = time.monotonic()
+                    last_time = self._last_request_time.get(domain, 0)
+                    elapsed = now - last_time
 
-                # Calculate base delay: max of min_delay and any remaining crawl-delay
-                base_delay = self.min_delay
-                if self._respect_robots and self._robots_parser is not None:
-                    crawl_delay = self._robots_parser.get_crawl_delay_for_domain(domain)
-                    if crawl_delay and crawl_delay > base_delay:
-                        base_delay = crawl_delay
+                    # Calculate base delay: max of min_delay
+                    # and any remaining crawl-delay
+                    base_delay = self.min_delay
+                    if self._respect_robots and self._robots_parser is not None:
+                        crawl_delay = (
+                            self._robots_parser
+                            .get_crawl_delay_for_domain(domain)
+                        )
+                        if crawl_delay and crawl_delay > base_delay:
+                            base_delay = crawl_delay
 
-                # Apply exponential backoff based on error count
-                error_count = self._error_count.get(domain, 0)
-                if error_count > 0:
-                    backoff = min(2 ** error_count, 60)  # Cap at 60 seconds
-                    base_delay = max(base_delay, backoff)
+                    # Apply exponential backoff based on error count
+                    error_count = self._error_count.get(domain, 0)
+                    if error_count > 0:
+                        backoff = min(2 ** error_count, 60)  # Cap at 60 seconds
+                        base_delay = max(base_delay, backoff)
 
-                if elapsed < base_delay:
-                    await asyncio.sleep(base_delay - elapsed)
+                    if elapsed < base_delay:
+                        await asyncio.sleep(base_delay - elapsed)
 
-                # Add jitter (random delay)
-                if self.jitter > 0:
-                    jitter_delay = random.uniform(0, self.jitter)
-                    await asyncio.sleep(jitter_delay)
+                    # Add jitter (random delay)
+                    if self.jitter > 0:
+                        jitter_delay = random.uniform(0, self.jitter)
+                        await asyncio.sleep(jitter_delay)
 
-                self._last_request_time[domain] = time.monotonic()
+                    self._last_request_time[domain] = time.monotonic()
 
             # Record inter-request delay for monitoring (day 4)
-            now = time.monotonic()
-            last_time = self._last_request_time.get(domain, 0)
-            if last_time > 0:
-                delay = now - last_time
-                self._delay_samples.append(delay)
-                if len(self._delay_samples) > self._max_samples:
-                    self._delay_samples = self._delay_samples[-self._max_samples:]
-            self._last_request_time[domain] = now
+            domain_lock = await self._get_domain_lock(domain)
+            async with domain_lock:
+                now = time.monotonic()
+                last_time = self._last_request_time.get(domain, 0)
+                if last_time > 0:
+                    delay = now - last_time
+                    self._delay_samples.append(delay)
+                    if len(self._delay_samples) > self._max_samples:
+                        self._delay_samples = self._delay_samples[-self._max_samples:]
+                self._last_request_time[domain] = now
 
             session = await self._get_session()
             crawler_logger.info(f"Starting download: {url} (User-Agent: {user_agent})")
@@ -305,6 +326,15 @@ class AsyncCrawler:
 
         # Track last request time per domain for crawl-delay enforcement (day 4)
         last_request_time: dict[str, float] = {}
+        # Per-domain locks for local last_request_time in crawl()
+        crawl_domain_locks: dict[str, asyncio.Lock] = {}
+        crawl_domain_locks_lock = asyncio.Lock()
+
+        async def _get_crawl_domain_lock(domain: str) -> asyncio.Lock:
+            async with crawl_domain_locks_lock:
+                if domain not in crawl_domain_locks:
+                    crawl_domain_locks[domain] = asyncio.Lock()
+                return crawl_domain_locks[domain]
 
         async def worker() -> None:
             nonlocal processed
@@ -341,12 +371,14 @@ class AsyncCrawler:
                                 .get_crawl_delay_for_domain(domain)
                             )
                             if crawl_delay and crawl_delay > 0:
-                                now = time.monotonic()
-                                last_time = last_request_time.get(domain, 0)
-                                elapsed = now - last_time
-                                if elapsed < crawl_delay:
-                                    await asyncio.sleep(crawl_delay - elapsed)
-                                last_request_time[domain] = time.monotonic()
+                                domain_lock = await _get_crawl_domain_lock(domain)
+                                async with domain_lock:
+                                    now = time.monotonic()
+                                    last_time = last_request_time.get(domain, 0)
+                                    elapsed = now - last_time
+                                    if elapsed < crawl_delay:
+                                        await asyncio.sleep(crawl_delay - elapsed)
+                                    last_request_time[domain] = time.monotonic()
                         except Exception as exc:
                             # If robots.txt cannot be fetched, allow crawling
                             crawler_logger.warning(
