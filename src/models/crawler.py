@@ -12,6 +12,7 @@ from ..utilis import display_progress, display_summary
 from .crawler_queue import CrawlerQueue
 from .html_parser import HTMLParser
 from .rate_limiter import RateLimiter
+from .retry_strategy import RetryStrategy
 from .robots_parser import RobotsParser
 from .semaphore_manager import SemaphoreManager
 
@@ -31,6 +32,7 @@ class AsyncCrawler:
         rotate_user_agent: bool = False,
         min_delay: float = 0.0,
         jitter: float = 0.0,
+        retry_strategy: RetryStrategy | None = None,
     ):
         self.max_concurrent = max_concurrent
         self._session: aiohttp.ClientSession | None = None
@@ -88,6 +90,8 @@ class AsyncCrawler:
         self._delay_samples: list[float] = []
         self._robots_blocked_count = 0
         self._max_samples = 1000  # cap to avoid unbounded growth
+        # Retry strategy (day 5)
+        self.retry_strategy: RetryStrategy | None = retry_strategy
 
     async def _get_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
@@ -210,37 +214,52 @@ class AsyncCrawler:
 
             session = await self._get_session()
             crawler_logger.info(f"Starting download: {url} (User-Agent: {user_agent})")
-            try:
-                async with session.get(
-                    url,
-                    headers={"User-Agent": user_agent}
-                ) as response:
-                    response.raise_for_status()
-                    text = await response.text()
-                    crawler_logger.info(f"Download completed: {url}")
-                    # Reset error count on success
-                    self._error_count[domain] = 0
-                    # Record request for monitoring (day 4)
-                    self._request_count += 1
-                    self._request_times.append(now)
-                    if len(self._request_times) > self._max_samples:
-                        self._request_times = self._request_times[-self._max_samples:]
-                    return text
-            except aiohttp.ClientResponseError as exc:
-                crawler_logger.error(f"HTTP error for {url}: {type(exc).__name__}")
-                # Increment error count for exponential backoff
-                self._error_count[domain] = self._error_count.get(domain, 0) + 1
-                raise HttpError(f"HTTP error for {url}: {exc}") from exc
-            except asyncio.TimeoutError as exc:
-                crawler_logger.error(f"Timeout for {url}: {type(exc).__name__}")
-                # Increment error count for exponential backoff
-                self._error_count[domain] = self._error_count.get(domain, 0) + 1
-                raise CrawlerTimeoutError(f"Timeout for {url}: {exc}") from exc
-            except aiohttp.ClientError as exc:
-                crawler_logger.error(f"Network error for {url}: {type(exc).__name__}")
-                # Increment error count for exponential backoff
-                self._error_count[domain] = self._error_count.get(domain, 0) + 1
-                raise NetworkError(f"Network error for {url}: {exc}") from exc
+
+            async def _fetch_once() -> str:
+                """Perform a single HTTP request, converting low-level exceptions."""
+                try:
+                    async with session.get(
+                        url,
+                        headers={"User-Agent": user_agent}
+                    ) as response:
+                        response.raise_for_status()
+                        text = await response.text()
+                        crawler_logger.info(f"Download completed: {url}")
+                        # Reset error count on success
+                        self._error_count[domain] = 0
+                        # Record request for monitoring (day 4)
+                        self._request_count += 1
+                        self._request_times.append(now)
+                        if len(self._request_times) > self._max_samples:
+                            self._request_times = (
+                                self._request_times[-self._max_samples:]
+                            )
+                        return text
+                except aiohttp.ClientResponseError as exc:
+                    crawler_logger.error(f"HTTP error for {url}: {type(exc).__name__}")
+                    raise HttpError(f"HTTP error for {url}: {exc}") from exc
+                except asyncio.TimeoutError as exc:
+                    crawler_logger.error(f"Timeout for {url}: {type(exc).__name__}")
+                    raise CrawlerTimeoutError(f"Timeout for {url}: {exc}") from exc
+                except aiohttp.ClientError as exc:
+                    crawler_logger.error(
+                        f"Network error for {url}: {type(exc).__name__}"
+                    )
+                    raise NetworkError(f"Network error for {url}: {exc}") from exc
+
+            if self.retry_strategy is not None:
+                # Automatic retries when fetching fails (day 5)
+                try:
+                    return await self.retry_strategy.execute_with_retry(_fetch_once)
+                except (HttpError, CrawlerTimeoutError, NetworkError):
+                    self._error_count[domain] = self._error_count.get(domain, 0) + 1
+                    raise
+            else:
+                try:
+                    return await _fetch_once()
+                except (HttpError, CrawlerTimeoutError, NetworkError):
+                    self._error_count[domain] = self._error_count.get(domain, 0) + 1
+                    raise
 
     async def fetch_urls(self, urls: list[str]) -> dict[str, str]:
         tasks = [self.fetch_url(url) for url in urls]
