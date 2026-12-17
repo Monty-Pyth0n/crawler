@@ -31,3 +31,8 @@ class PermanentError(HttpError):
 class ParseError(CrawlerError):
     """Error raised when parsing response content fails."""
     pass
+
+
+class CircuitBreakerOpenError(CrawlerError):
+    """Raised when a request is rejected because the circuit breaker is open."""
+    pass
