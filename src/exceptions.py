@@ -18,12 +18,12 @@ class HttpError(CrawlerError):
     pass
 
 
-class TransientError(CrawlerError):
+class TransientError(HttpError):
     """Temporary error that may succeed on retry (timeouts, 503, 429)."""
     pass
 
 
-class PermanentError(CrawlerError):
+class PermanentError(HttpError):
     """Permanent error that should not be retried (404, 403, 401)."""
     pass
 
