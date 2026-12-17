@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
 from ..logger import error_logger
@@ -9,6 +10,41 @@ from ..logger import error_logger
 # ======================================
 
 T = TypeVar("T")
+
+
+@dataclass
+class RetryStats:
+    """Aggregated retry/error statistics collected by :class:`RetryStrategy`.
+
+    Tracks per Day 5 task 9 requirements:
+    - Total number of errors by type
+    - Number of successful retries
+    - Average time spent on retries
+    - List of URLs with permanent errors
+    """
+
+    total_attempts: int = 0
+    total_errors: int = 0
+    errors_by_type: dict[str, int] = field(default_factory=dict)
+    successful_retries: int = 0
+    total_retry_time_seconds: float = 0.0
+    permanent_error_urls: list[str] = field(default_factory=list)
+
+    def snapshot(self) -> dict[str, Any]:
+        """Return a plain-dict snapshot of current statistics."""
+        return {
+            "total_attempts": self.total_attempts,
+            "total_errors": self.total_errors,
+            "errors_by_type": dict(self.errors_by_type),
+            "successful_retries": self.successful_retries,
+            "total_retry_time_seconds": round(self.total_retry_time_seconds, 4),
+            "average_retry_time_seconds": round(
+                self.total_retry_time_seconds / self.successful_retries, 4
+            )
+            if self.successful_retries
+            else 0.0,
+            "permanent_error_urls": list(self.permanent_error_urls),
+        }
 
 
 class RetryStrategy:
@@ -52,6 +88,7 @@ class RetryStrategy:
                 raise ValueError(
                     f"backoff_factor for {exc_type.__name__} must be >= 0"
                 )
+        self.stats = RetryStats()
 
     def _should_retry(self, exc: BaseException) -> bool:
         """Return True if ``exc`` should trigger another attempt."""
@@ -108,10 +145,18 @@ class RetryStrategy:
                 attempts have been exhausted or the error is not retryable.
         """
         attempt = 0
+        retries_for_current = 0
+        retry_start_time: float | None = None
         while True:
             try:
+                self.stats.total_attempts += 1
                 result = await coro(*args, **kwargs)
             except Exception as exc:
+                self.stats.total_errors += 1
+                exc_type_name = type(exc).__name__
+                self.stats.errors_by_type[exc_type_name] = (
+                    self.stats.errors_by_type.get(exc_type_name, 0) + 1
+                )
                 max_retries = self._max_retries_for(exc)
                 is_last_attempt = attempt >= max_retries
                 # Extract a URL from the call arguments, if present, for
@@ -120,28 +165,38 @@ class RetryStrategy:
                     (
                         str(a)
                         for a in args
-                        if isinstance(a, str) and a.startswith(("http://", "https://"))
+                        if isinstance(a, str)
+                        and a.startswith(("http://", "https://"))
                     ),
                     "",
                 )
                 if not self._should_retry(exc) or is_last_attempt:
+                    if retries_for_current > 0:
+                        # Exhausted without eventual success
+                        pass
                     error_logger.error(
                         "RetryStrategy: giving up after %s attempt(s) for %s; "
                         "error_type=%s; error=%s; final_result=failure",
                         attempt + 1,
                         url or "<unknown>",
-                        type(exc).__name__,
+                        exc_type_name,
                         exc,
                     )
+                    if url:
+                        self.stats.permanent_error_urls.append(url)
+                    retries_for_current = 0
+                    retry_start_time = None
                     raise
                 delay = self._backoff_delay(attempt, exc)
+                self.stats.total_retry_time_seconds += delay
+                retries_for_current += 1
                 error_logger.warning(
                     "RetryStrategy: attempt %s/%s for %s failed; "
                     "error_type=%s; error=%s; retrying in %.2fs",
                     attempt + 1,
                     max_retries + 1,
                     url or "<unknown>",
-                    type(exc).__name__,
+                    exc_type_name,
                     exc,
                     delay,
                 )
@@ -153,10 +208,14 @@ class RetryStrategy:
                     (
                         str(a)
                         for a in args
-                        if isinstance(a, str) and a.startswith(("http://", "https://"))
+                        if isinstance(a, str)
+                        and a.startswith(("http://", "https://"))
                     ),
                     "",
                 )
+                if retries_for_current > 0:
+                    self.stats.successful_retries += 1
+                    retries_for_current = 0
                 error_logger.info(
                     "RetryStrategy: succeeded for %s on attempt %s; "
                     "final_result=success",
