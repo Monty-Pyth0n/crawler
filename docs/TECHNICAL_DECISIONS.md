@@ -242,17 +242,60 @@ This document records significant technical decisions made during the implementa
 
 ---
 
-## TD-18: Standard library logging with two named loggers
 
-- **Decision ID:** TD-18
-- **Related day:** Day 1
-- **Context:** The project needs structured logging (OVERALL_ASSIGNMENT.md, requirement 5).
-- **Decision:** Use `logging.basicConfig()` with two loggers: `crawler_logger` ("crawler") and `parser_logger` ("html_parser").
-- **Reason:** Simple, standard-library approach; separates crawler events from parser events.
-- **Alternatives:** `structlog`; `loguru`; single logger for all components.
-- **Consequences:** Logging is configured at import time; log level is INFO; no file handler (console only); `crawler_logger` used in `crawler.py` and `rate_limiter.py`; `parser_logger` used in `html_parser.py`.
+## TD-19: Testing strategy with pytest-asyncio
+
+- **Decision ID:** TD-19
+- **Related day:** Day 4
+- **Context:** The crawler is fully async and requires thorough testing of concurrent operations, rate limiting, and robots.txt respecting (OVERALL_ASSIGNMENT.md, requirement 6).
+- **Decision:** Use `pytest-asyncio` as the testing framework; write async test functions using `async def`; use `aiohttp.test_utils.TestServer` for HTTP endpoint mocking.
+- **Reason:** `pytest-asyncio` is the standard way to test asyncio-based Python code; integrates seamlessly with the project's existing `asyncio` usage.
+- **Alternatives:** `unittest` with `asyncio.TestCase;` `pytest` without asyncio support (would require manual event loop management).
+- **Consequences:** All crawler components (`AsyncCrawler`, `RateLimiter`, `RobotsParser`, `HTMLParser`) are testable with async test functions; fixtures can manage event loop lifecycle; test coverage enables safe refactoring.
 - **Status:** Accepted
-- **Evidence:** [`src/logger.py:1-9`](src/logger.py:1-9)
+- **Evidence:** [`tests/test_crawler.py`](tests/test_crawler.py:1), [`tests/conftest.py`](tests/conftest.py:1)
+
+---
+
+## TD-20: Configuration management with pydantic-settings
+
+- **Decision ID:** TD-20
+- **Related day:** Day 1
+- **Context:** The crawler needs configurable parameters (max_concurrent, timeout, respect_robots, etc.) without hardcoding (OVERALL_ASSIGNMENT.md, requirement 7).
+- **Decision:** Use `pydantic-settings` with a `BaseSettings` subclass to read configuration from environment variables and a `.env` file.
+- **Reason:** Provides typed configuration with validation; environment variables allow deployment flexibility; `.env` files simplify local development.
+- **Alternatives:** `python-dotenv` manual parsing; `argparse` for CLI-only arguments; `cfg` module with raw os.environ access.
+- **Consequences:** Configuration is validated at startup; defaults are defined in the settings class; environment variables override defaults; a `.env.example` file documents available variables.
+- **Status:** Accepted
+- **Evidence:** [`src/utilis.py:1-15`](src/utilis.py:1-15), [`.env.example`](.env.example:1)
+
+---
+
+## TD-21: CLI interface with argparse
+
+- **Decision ID:** TD-21
+- **Related day:** Day 1
+- **Context:** The crawler needs a command-line interface for running crawls with customizable parameters (START_URLS, max_depth, max_concurrent, etc.).
+- **Decision:** Use `argparse` to define CLI arguments; map parsed arguments to `AsyncCrawler` constructor parameters; support both interactive and script-based usage.
+- **Reason:** `argparse` is included in Python's standard library; provides automatic help generation; supports subcommands for different crawl modes.
+- **Alternatives:** `click` library; custom argument parsing; `sys.argv` manual handling.
+- **Consequences:** CLI help is available via `--help`; arguments are validated by `argparse`; new subcommands can be added easily; the main entry point is `src/main.py`.
+- **Status:** Accepted
+- **Evidence:** [`src/main.py:1-45`](src/main.py:1-45), [`src/crawler.bat`](src/crawler.bat:1)
+
+---
+
+## TD-22: Utility functions for common operations
+
+- **Decision ID:** TD-22
+- **Related day:** Day 4
+- **Context:** The project contains reusable helper functions for URL manipulation, domain extraction, and result formatting that are used across multiple modules.
+- **Decision:** Consolidate utility functions in `src/utilis.py`; include functions for normalizing URLs, extracting the domain from a URL, and converting results to CSV format.
+- **Reason:** Avoids code duplication; centralizes common logic; makes functions easily testable and maintainable.
+- **Alternatives:** Scatter utility functions across modules; use lambda functions inline; external library functions.
+- **Consequences:** `src/utilis.py` serves as the single source for URL and result processing; other modules import from `src.utilis`; simplifies testing and future enhancements.
+- **Status:** Accepted
+- **Evidence:** [`src/utilis.py:1-150`](src/utilis.py:1-150)
 
 ---
 

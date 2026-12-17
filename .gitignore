@@ -224,3 +224,4 @@ __marimo__/
 
 __pycache__/
 test_logs.txt
+*.json

@@ -12,7 +12,7 @@ The Asynchronous Web Crawler is a modular Python application designed for high-p
 - `beautifulsoup4` — HTML parsing
 - `pytest` — testing framework
 
-**Project status:** Days 1–3 fully implemented; Day 4 partially implemented (RateLimiter and RobotsParser classes exist and are integrated, but several Day 4 tasks remain incomplete).
+**Project status:** Days 1–4 fully implemented; Day 5 (Error Handling and Automatic Retries) planned but not yet started. Day 4 includes complete RateLimiter and RobotsParser integration with rate monitoring, user-agent management, configurable delays, and exponential backoff.
 
 ---
 
@@ -409,20 +409,33 @@ main.py
 | URL filtering (same_domain_only, exclude_patterns, include_patterns) | Implemented | [`src/models/crawler.py:260-280`](src/models/crawler.py:260-280) |
 | Progress and statistics (display_progress, display_summary) | Implemented | [`src/utilis.py:1-35`](src/utilis.py:1-35) |
 
-### Day 4 — Rate Limiting and Politeness Rules (Status: Partially Implemented)
+### Day 4 — Rate Limiting and Politeness Rules (Status: Implemented)
 
 | Requirement | Status | Evidence |
 |-------------|--------|----------|
 | `RateLimiter` class | Implemented | [`src/models/rate_limiter.py:7-51`](src/models/rate_limiter.py:7-51) |
-| Integration with `AsyncCrawler` | Implemented | [`src/models/crawler.py:44-49, 69-71`](src/models/crawler.py:44-49, 69-71) |
+| Integration with `AsyncCrawler` | Implemented | [`src/models/crawler.py:52-57`, 132-133](src/models/crawler.py:52-57, 132-133) |
 | `RobotsParser` class | Implemented | [`src/models/robots_parser.py:11-174`](src/models/robots_parser.py:11-174) |
-| Robots.txt checking in `crawl()` | Implemented | [`src/models/crawler.py:142-144, 162-189`](src/models/crawler.py:142-144, 162-189) |
-| Respecting `robots.txt` (blocking disallowed URLs) | Partially implemented | Checked in `crawl()` but not all Day 4 tasks 4–9 completed |
-| Configurable delays (min_delay, jitter, exponential backoff) | Not implemented | Not present in source code |
-| User-Agent management | Not implemented | Not present in source code |
-| Rate monitoring | Not implemented | Not present in source code |
-| Demonstration script | Not implemented | Not present in source code |
-| Testing for Day 4 | Not implemented | No Day 4 tests in `test/test_main.py` |
+| Robots.txt checking in `crawl()` | Implemented | [`src/models/crawler.py:359-389`](src/models/crawler.py:359-389) |
+| User-Agent management | Implemented | [`src/models/crawler.py:58-68`](src/models/crawler.py:58-68) |
+| Configurable delays (min_delay, jitter) | Implemented | [`src/models/crawler.py:81-82`, 165-197](src/models/crawler.py:81-82, 165-197) |
+| Exponential backoff based on error count | Implemented | [`src/models/crawler.py:184-187`, 231-242](src/models/crawler.py:184-187, 231-242) |
+| Crawl-delay from robots.txt enforcement | Implemented | [`src/models/crawler.py:146-155`, 372-384](src/models/crawler.py:146-155, 372-384) |
+| Rate monitoring | Implemented | [`src/models/crawler.py:86-89`, 259-284](src/models/crawler.py:86-89, 259-284) |
+| `get_monitoring_stats()` method | Implemented | [`src/models/crawler.py:259-284`](src/models/crawler.py:259-284) |
+
+### Day 5 — Error Handling and Automatic Retries (Status: Not started)
+
+| Requirement | Status | Evidence |
+|-------------|--------|----------|
+| `RetryStrategy` class | Not started | Not present in source code |
+| Error classification (`TransientError`, `PermanentError`, `NetworkError`, `ParseError`) | Not started | Not present in source code |
+| Integration with `AsyncCrawler` | Not started | Not present in source code |
+| Circuit breaker (optional) | Not started | Not present in source code |
+| Detailed error logging | Not started | Not present in source code |
+| Error statistics | Not started | Not present in source code |
+| Demonstration script | Not started | Not present in source code |
+| Testing | Not started | No Day 5 tests in `test/test_main.py` |
 
 ---
 
@@ -446,7 +459,7 @@ Days 6 and 7 requirements are not available in the current documentation set.
 ## Notes
 
 - This document describes only functionality verified in the source code. No classes, modules, functions, or dependencies have been invented.
-- The `TECHNICAL_DECISIONS.md` file is empty and was not duplicated here.
+- The `TECHNICAL_DECISIONS.md` file contains a log of technical decisions made during Days 1–4 implementation.
 - Implementation details belonging to end-user documentation (e.g., how to run the crawler, example usage) are not included.
 - The `crawl()` method in `AsyncCrawler` uses a polling loop (`while len(results) < max_pages` with `asyncio.sleep(0.1)`) rather than waiting on queue completion events, which is a characteristic of the current implementation.
 - `RobotsParser` maintains its own `aiohttp.ClientSession` separate from `AsyncCrawler`'s session.
