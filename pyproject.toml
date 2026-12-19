@@ -17,6 +17,10 @@ disallow_untyped_defs = true
 [tool.coverage.run]
 source = ["src"]
 omit = [
-    "src/main.py",        # точка входа
+    "src/main.py",        # entry point
     "src/__init__.py",
 ]
+
+# to remove @pytest.mark.asyncio from any async def test_
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
