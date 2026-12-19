@@ -1,8 +1,8 @@
 ---
 Theme: "[[DAY_05 | Error Handling and Automatic Retries]]"
 Day: 5
-Status: Not started
-Last version: v0.0.
+Status: Done
+Last version: v0.5.1
 ---
 # **Error Handling and Automatic Retries**
 ## 🎯 Goal for the day:
@@ -131,5 +131,17 @@ result = await retry_strategy.execute_with_retry(
 
 ```tabs
 tab: 1
+Привет! База нормальная, но есть обязательные правки:  
+  
+• Лимит `max_pages` по-прежнему превышается: несколько воркеров одновременно проходят проверку `max_pages_reached`, после чего каждый без повторной проверки добавляет результат. В воспроизводимом сценарии с пятью параллельными стартовыми URL вызов с `max_pages=1` вернул пять страниц. Нужна атомарная проверка и резервирование доступного слота до начала обработки либо повторная проверка внутри `results_lock`. (`src/models/crawler.py`:394–445)  
+  
+• Таймауты не повторяются в основной конфигурации дня 5: `fetch_url()` преобразует таймаут в `CrawlerTimeoutError`, но этот класс не наследуется от `TransientError`, а демонстрационная стратегия повторяет только `TransientError` и `NetworkError`. Даже при ручном добавлении `CrawlerTimeoutError` все попытки используют прежний таймаут — увеличение реализовано лишь в неиспользуемом `HttpClient`. (`src/exceptions.py`:11–13, `src/models/crawler.py`:262–275, `src/main.py`:290–294, `src/models/http_client.py`:134–169)  
+  
+• Список URL с постоянными ошибками не работает при реальном краулинге: `RetryStrategy` извлекает URL только из `args`, но `AsyncCrawler` передаёт замыкание `_fetch_once` без аргументов. Поэтому даже при 404 `permanent_error_urls` остаётся пустым. Кроме того, при наличии URL туда попадает любая исчерпанная ошибка, включая временную, а не только `PermanentError`. (`src/models/crawler.py`:271–275, `src/models/retry_strategy.py`:164–189)
+
+---
+1. Лимит `max_pages` не превышается добавлена атомарная проверка и резервирование доступного слота до начала обработки src\models\crawler.py:454-459
+2. Теперь `CrawlerTimeoutError` наследник `TransientError`. Увеличен таймаут на каждой повторной попытке в `fetch_url()` и в `_fetch_once()` передаются kwargs. Добавлена функция `_fetch_with_retry_timeout()` (`src/models/crawler.py`:272-312)
+3. Проверка на PermanentError. Теперь `RetryStrategy` может извлечь URL из `args` как `"https://example.com/page"` и зарегистрировать его. Теперь все `_fetch_once()` принимают `url` как первый позиционный параметр
 
 ```
