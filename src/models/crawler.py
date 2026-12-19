@@ -226,7 +226,7 @@ class AsyncCrawler:
             session = await self._get_session()
             crawler_logger.info(f"Starting download: {url} (User-Agent: {user_agent})")
 
-            async def _fetch_once(**kwargs) -> str:
+            async def _fetch_once(url: str, **kwargs) -> str:
                 """Perform a single HTTP request, converting low-level exceptions."""
                 try:
                     async with session.get(
@@ -307,8 +307,12 @@ class AsyncCrawler:
                             total=base_total + (attempt * 30),
                         )
                     attempt += 1
-                    return await _fetch_once(**call_kwargs)
+                    return await _fetch_once(url, **call_kwargs)
 
+                if self.retry_strategy is None:
+                    # Should not happen: _fetch_with_retry_timeout is only
+                    # called from _execute_fetch when retry_strategy is set.
+                    raise RuntimeError("retry_strategy must be set")
                 return await self.retry_strategy.execute_with_retry(_attempt)
 
             async def _execute_fetch() -> str:
@@ -316,7 +320,7 @@ class AsyncCrawler:
                 if self.retry_strategy is not None:
                     # Automatic retries when fetching fails (day 5)
                     return await _fetch_with_retry_timeout()
-                return await _fetch_once()
+                return await _fetch_once(url)
 
             try:
                 if self.circuit_breaker is not None:
@@ -468,7 +472,7 @@ class AsyncCrawler:
                 # BEFORE processing the URL (mentor review, day 5, item 1)
                 async with slot_condition:
                     await slot_condition.wait_for(
-                        lambda: (
+                        lambda processed=processed, reserved=reserved: (
                             crawl_stopping.is_set()
                             or max_pages_reached.is_set()
                             or processed + reserved < max_pages

@@ -3,6 +3,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
+from ..exceptions import PermanentError
 from ..logger import error_logger
 
 # ======================================
@@ -146,7 +147,6 @@ class RetryStrategy:
         """
         attempt = 0
         retries_for_current = 0
-        retry_start_time: float | None = None
         while True:
             try:
                 self.stats.total_attempts += 1
@@ -182,10 +182,9 @@ class RetryStrategy:
                         exc_type_name,
                         exc,
                     )
-                    if url:
+                    if url and isinstance(exc, PermanentError):
                         self.stats.permanent_error_urls.append(url)
                     retries_for_current = 0
-                    retry_start_time = None
                     raise
                 delay = self._backoff_delay(attempt, exc)
                 self.stats.total_retry_time_seconds += delay
