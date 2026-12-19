@@ -8,11 +8,6 @@ class NetworkError(CrawlerError):
     pass
 
 
-class CrawlerTimeoutError(CrawlerError):
-    """Request timeout (asyncio.TimeoutError)."""
-    pass
-
-
 class HttpError(CrawlerError):
     """HTTP-error (aiohttp.ClientResponseError, 4xx/5xx)."""
     pass
@@ -20,6 +15,11 @@ class HttpError(CrawlerError):
 
 class TransientError(HttpError):
     """Temporary error that may succeed on retry (timeouts, 503, 429)."""
+    pass
+
+
+class CrawlerTimeoutError(TransientError):
+    """Request timeout (asyncio.TimeoutError) — treated as transient/retryable."""
     pass
 
 
