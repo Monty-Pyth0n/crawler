@@ -226,12 +226,13 @@ class AsyncCrawler:
             session = await self._get_session()
             crawler_logger.info(f"Starting download: {url} (User-Agent: {user_agent})")
 
-            async def _fetch_once() -> str:
+            async def _fetch_once(**kwargs) -> str:
                 """Perform a single HTTP request, converting low-level exceptions."""
                 try:
                     async with session.get(
                         url,
-                        headers={"User-Agent": user_agent}
+                        headers={"User-Agent": user_agent},
+                        **kwargs,
                     ) as response:
                         response.raise_for_status()
                         text = await response.text()
@@ -268,11 +269,53 @@ class AsyncCrawler:
                     )
                     raise NetworkError(f"Network error for {url}: {exc}") from exc
 
+            async def _fetch_with_retry_timeout() -> str:
+                """Execute _fetch_once with retry, increasing timeout on each attempt.
+
+                Mirrors HttpClient.request(): on every retry after the first,
+                the connect/read/total timeout is increased so slow responses
+                get more time on subsequent attempts (mentor review, day 5,
+                item 2).
+                """
+                attempt = 0
+                base_connect = (
+                    self._timeout.connect
+                    if self._timeout.connect is not None
+                    else 10
+                )
+                base_sock_read = (
+                    self._timeout.sock_read
+                    if self._timeout.sock_read is not None
+                    else 10
+                )
+                base_total = (
+                    self._timeout.total
+                    if self._timeout.total is not None
+                    else 30
+                )
+
+                async def _attempt() -> str:
+                    nonlocal attempt
+                    call_kwargs: dict = {}
+                    if attempt > 0:
+                        # Increase timeout on each retry to allow slow
+                        # responses more time to complete on subsequent
+                        # attempts.
+                        call_kwargs["timeout"] = aiohttp.ClientTimeout(
+                            connect=base_connect + (attempt * 10),
+                            sock_read=base_sock_read + (attempt * 10),
+                            total=base_total + (attempt * 30),
+                        )
+                    attempt += 1
+                    return await _fetch_once(**call_kwargs)
+
+                return await self.retry_strategy.execute_with_retry(_attempt)
+
             async def _execute_fetch() -> str:
                 """Execute the fetch, applying retry strategy if configured."""
                 if self.retry_strategy is not None:
                     # Automatic retries when fetching fails (day 5)
-                    return await self.retry_strategy.execute_with_retry(_fetch_once)
+                    return await _fetch_with_retry_timeout()
                 return await _fetch_once()
 
             try:
