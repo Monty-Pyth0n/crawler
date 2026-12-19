@@ -515,6 +515,88 @@ def test_no_duplicate_visited_urls():
 
     asyncio.run(_run())
 
+# --- max_pages limit in parallel work ---
+
+def test_max_pages_not_exceeded_with_parallel_workers():
+    """crawl() must not return more than max_pages results.
+
+    Regression test: several workers simultaneously passed
+    the max_pages check and each appended a result,
+    so five parallel start URLs with max_pages=1 returned five pages.
+    """
+    async def _run():
+        crawler = AsyncCrawler(max_concurrent=5)
+        try:
+            async def mock_fetch_and_parse(url):
+                # Simulate parallel work so that several workers are inside
+                # fetch_and_parse at the same time
+                await asyncio.sleep(0.05)
+                return {
+                    "url": url,
+                    "title": "Test",
+                    "text": "content",
+                    "links": [],
+                    "metadata": {},
+                }
+
+            crawler.fetch_and_parse = mock_fetch_and_parse
+
+            results = await crawler.crawl(
+                start_urls=[f"https://example.com/page{i}" for i in range(5)],
+                max_pages=1,
+                max_depth=0,
+            )
+
+            # Only one result may be collected, even though all five
+            # workers started processing their URLs in parallel
+            assert len(results) == 1
+        finally:
+            await crawler.close()
+
+    asyncio.run(_run())
+
+
+def test_max_pages_slot_released_on_failure():
+    """A failed URL must release its max_pages slot for another URL.
+
+    If the reserved slot is not returned on failure, the crawl can end
+    with fewer than max_pages results even though other URLs were ready.
+    """
+    async def _run():
+        crawler = AsyncCrawler(max_concurrent=5)
+        try:
+            async def mock_fetch_and_parse(url):
+                if url == "https://example.com/fail":
+                    raise HttpError("HTTP 404 for https://example.com/fail")
+                await asyncio.sleep(0.05)
+                return {
+                    "url": url,
+                    "title": "Test",
+                    "text": "content",
+                    "links": [],
+                    "metadata": {},
+                }
+
+            crawler.fetch_and_parse = mock_fetch_and_parse
+
+            results = await crawler.crawl(
+                start_urls=[
+                    "https://example.com/fail",
+                    "https://example.com/ok1",
+                    "https://example.com/ok2",
+                ],
+                max_pages=1,
+                max_depth=0,
+            )
+
+            # The failed URL released its slot, so another URL filled it
+            assert len(results) == 1
+            assert results[0]["url"] != "https://example.com/fail"
+        finally:
+            await crawler.close()
+
+    asyncio.run(_run())
+
 # ======================================
 # Day 4: Rate Limiting and Politeness Rules
 # ======================================
