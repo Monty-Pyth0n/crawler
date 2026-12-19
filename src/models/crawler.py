@@ -352,6 +352,13 @@ class AsyncCrawler:
         include_patterns: list[str] | None = None,
         respect_robots: bool = False,   #add from day 4
     ) -> list[dict]:
+        if max_pages <= 0:
+            # No result slot can ever be reserved (mentor review, day 5)
+            crawler_logger.warning(
+                f"crawl() called with max_pages={max_pages}; nothing to crawl"
+            )
+            return []
+
         queue = CrawlerQueue()
         for url in start_urls:
             queue.add_url(url, priority=0, depth=0)
@@ -360,8 +367,20 @@ class AsyncCrawler:
         start_domain = urlparse(start_urls[0]).netloc if start_urls else ""
         start_time = time.time()
         processed = 0
+        # max_pages slot accounting (mentor review, day 5, item 1):
+        # `reserved` counts the slots taken by in-flight workers, so that
+        # checking "is a slot available" and taking it is one atomic
+        # operation guarded by results_lock. A plain max_pages_reached
+        # check can be passed by several workers simultaneously, after
+        # which each appends a result and the limit is exceeded.
+        reserved = 0
         results_lock = asyncio.Lock()
+        # Workers wait on this condition (bound to results_lock) until a
+        # slot is free, the limit is reached, or the crawl is stopping
+        slot_condition = asyncio.Condition(results_lock)
         max_pages_reached = asyncio.Event()
+        # Set when the crawl shuts down so slot waiters wake up and exit
+        crawl_stopping = asyncio.Event()
 
         semaphore_manager = SemaphoreManager(
             global_limit=self.max_concurrent,
@@ -385,21 +404,47 @@ class AsyncCrawler:
                     crawl_domain_locks[domain] = asyncio.Lock()
                 return crawl_domain_locks[domain]
 
+        async def _release_reserved_slot() -> None:
+            """Return a reserved max_pages slot and wake waiting workers."""
+            nonlocal reserved
+            async with slot_condition:
+                reserved -= 1
+                slot_condition.notify_all()
+
         async def worker() -> None:
-            nonlocal processed
+            nonlocal processed, reserved
             while True:
                 url = await queue.get_next()
                 if url is None:
                     break
-                # Stop processing if max_pages limit is reached
-                if max_pages_reached.is_set():
+                # Fast path: stop when the limit is reached or crawl ends
+                if max_pages_reached.is_set() or crawl_stopping.is_set():
                     queue.task_done()
                     continue
+                # Atomically reserve one of the remaining max_pages slots
+                # BEFORE processing the URL (mentor review, day 5, item 1)
+                async with slot_condition:
+                    await slot_condition.wait_for(
+                        lambda: (
+                            crawl_stopping.is_set()
+                            or max_pages_reached.is_set()
+                            or processed + reserved < max_pages
+                        )
+                    )
+                    if (
+                        crawl_stopping.is_set()
+                        or max_pages_reached.is_set()
+                    ):
+                        queue.task_done()
+                        continue
+                    reserved += 1
                 depth = queue.get_url_depth(url)
                 domain = urlparse(url).netloc
                 await semaphore_manager.acquire(domain)
                 try:
                     if url in self.visited_urls:
+                        # No result will be produced: give the slot back
+                        await _release_reserved_slot()
                         continue
                     # Check robots.txt before crawling (day 4)
                     if self._respect_robots and self._robots_parser is not None:
@@ -413,6 +458,8 @@ class AsyncCrawler:
                                 self.failed_urls[url] = "Blocked by robots.txt"
                                 self._robots_blocked_count += 1
                                 queue.mark_failed(url, "Blocked by robots.txt")
+                                # No result will be produced: give the slot back
+                                await _release_reserved_slot()
                                 continue
                             # Apply crawl-delay from robots.txt
                             crawl_delay = (
@@ -440,9 +487,14 @@ class AsyncCrawler:
                             self.processed_urls[url] = parsed
                             results.append(parsed)
                             processed += 1
+                            # The reserved slot became a collected result
+                            reserved -= 1
                             # Check if max_pages limit is reached
                             if processed >= max_pages:
                                 max_pages_reached.set()
+                                # Wake workers waiting for a slot:
+                                # the limit is now full
+                                slot_condition.notify_all()
                             # Display progress in real time
                             display_progress(
                                 processed=processed,
@@ -470,6 +522,9 @@ class AsyncCrawler:
                         self.failed_urls[url] = str(exc)
                         crawler_logger.error(f"Failed to crawl: {url}")
                         queue.mark_failed(url, str(exc))
+                        # The failed URL produced no result: give its
+                        # reserved slot back so another URL can be crawled
+                        await _release_reserved_slot()
                         display_progress(
                             processed=processed,
                             queue_size=queue.get_stats()["queued"],
@@ -491,6 +546,11 @@ class AsyncCrawler:
                 break
             except asyncio.TimeoutError:
                 continue
+
+        # Stop workers waiting for a max_pages slot, then stop the rest
+        crawl_stopping.set()
+        async with slot_condition:
+            slot_condition.notify_all()
 
         # Signal workers to stop and wait for them
         queue.close()
