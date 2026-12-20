@@ -458,6 +458,14 @@ class AsyncCrawler:
                 reserved -= 1
                 slot_condition.notify_all()
 
+        def _slot_available() -> bool:
+            """Вернуть True, если есть свободный слот max_pages для нового воркера."""
+            return (
+                crawl_stopping.is_set()
+                or max_pages_reached.is_set()
+                or processed + reserved < max_pages
+            )
+
         async def worker() -> None:
             nonlocal processed, reserved
             while True:
@@ -471,13 +479,7 @@ class AsyncCrawler:
                 # Atomically reserve one of the remaining max_pages slots
                 # BEFORE processing the URL (mentor review, day 5, item 1)
                 async with slot_condition:
-                    await slot_condition.wait_for(
-                        lambda processed=processed, reserved=reserved: (
-                            crawl_stopping.is_set()
-                            or max_pages_reached.is_set()
-                            or processed + reserved < max_pages
-                        )
-                    )
+                    await slot_condition.wait_for(_slot_available)
                     if (
                         crawl_stopping.is_set()
                         or max_pages_reached.is_set()
