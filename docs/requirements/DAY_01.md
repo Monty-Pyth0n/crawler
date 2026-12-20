@@ -111,10 +111,11 @@ asyncio.run(main())
 
 ## 👨‍🏫 Mentor reviews
 
-```tabs
-tab: 1
+::::{tab-set}
+:::{tab-item} 1
 - Реальные таймауты не обрабатываются: импорт пользовательского `TimeoutError` перекрывает asyncio.`TimeoutError`, поэтому таймаут от `aiohttp` выходит из `fetch_url()` без преобразования и нужного логирования. Текущий тест этого не замечает, поскольку сам выбрасывает пользовательское исключение. Импортируй его под именем вроде `CrawlerTimeoutError`, перехватывай `asyncio.TimeoutError`, а затем выбрасывай `CrawlerTimeoutError`. Также для требуемого read timeout укажи `sock_read` в `aiohttp.ClientTimeout`. (src/models.py:5, 14, 39–43; test/test_main.py:7, 86–106)
-```
+:::
+::::
 
 
 

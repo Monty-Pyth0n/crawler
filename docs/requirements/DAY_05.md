@@ -2,7 +2,7 @@
 Theme: "[[DAY_05 | Error Handling and Automatic Retries]]"
 Day: 5
 Status: Done
-Last version: v0.5.1
+Last version: v0.5.2
 ---
 # **Error Handling and Automatic Retries**
 ## 🎯 Goal for the day:
@@ -19,19 +19,19 @@ actions:
 ```
 ## 📊 Task Checklist
 
-| Number | Task | Done |
-|---|---|---|
-| 1 | `RetryStrategy` class | [x] |
-| 2 | Error classification | [x] |
-| 3 | Retry strategies | [x] |
-| 4 | Integration with `AsyncCrawler` | [x] |
-| 5 | HTTP status handling | [x] |
-| 6 | Timeouts and their handling | [x] |
-| 7 | Circuit breaker (optional) | [х] |
-| 8 | Detailed error logging | [x] |
-| 9 | Error statistics | [x] |
-| 10 | Demonstration | [х] |
-| 11 | Testing | [x] |
+| Number | Task                            | Done |
+| ------ | ------------------------------- | ---- |
+| 1      | `RetryStrategy` class           | [x]  |
+| 2      | Error classification            | [x]  |
+| 3      | Retry strategies                | [x]  |
+| 4      | Integration with `AsyncCrawler` | [x]  |
+| 5      | HTTP status handling            | [x]  |
+| 6      | Timeouts and their handling     | [x]  |
+| 7      | Circuit breaker (optional)      | [x]  |
+| 8      | Detailed error logging          | [x]  |
+| 9      | Error statistics                | [x]  |
+| 10     | Demonstration                   | [x]  |
+| 11     | Testing                         | [x]  |
 
 ## 📋 Requirements
 ### 1. `RetryStrategy` class
@@ -129,8 +129,8 @@ result = await retry_strategy.execute_with_retry(
 
 ## 👨‍🏫 Mentor reviews
 
-```tabs
-tab: 1
+::::{tab-set}
+:::{tab-item} 1
 Привет! База нормальная, но есть обязательные правки:  
   
 • Лимит `max_pages` по-прежнему превышается: несколько воркеров одновременно проходят проверку `max_pages_reached`, после чего каждый без повторной проверки добавляет результат. В воспроизводимом сценарии с пятью параллельными стартовыми URL вызов с `max_pages=1` вернул пять страниц. Нужна атомарная проверка и резервирование доступного слота до начала обработки либо повторная проверка внутри `results_lock`. (`src/models/crawler.py`:394–445)  
@@ -140,8 +140,21 @@ tab: 1
 • Список URL с постоянными ошибками не работает при реальном краулинге: `RetryStrategy` извлекает URL только из `args`, но `AsyncCrawler` передаёт замыкание `_fetch_once` без аргументов. Поэтому даже при 404 `permanent_error_urls` остаётся пустым. Кроме того, при наличии URL туда попадает любая исчерпанная ошибка, включая временную, а не только `PermanentError`. (`src/models/crawler.py`:271–275, `src/models/retry_strategy.py`:164–189)
 
 ---
+#### Исправлено:
 1. Лимит `max_pages` не превышается добавлена атомарная проверка и резервирование доступного слота до начала обработки src\models\crawler.py:454-459
 2. Теперь `CrawlerTimeoutError` наследник `TransientError`. Увеличен таймаут на каждой повторной попытке в `fetch_url()` и в `_fetch_once()` передаются kwargs. Добавлена функция `_fetch_with_retry_timeout()` (`src/models/crawler.py`:272-312)
 3. Проверка на PermanentError. Теперь `RetryStrategy` может извлечь URL из `args` как `"https://example.com/page"` и зарегистрировать его. Теперь все `_fetch_once()` принимают `url` как первый позиционный параметр
+:::
 
-```
+:::{tab-item} 2
+Привет! Хороший прогресс, осталось закрыть эти моменты:  
+  
+• `crawl()` зависает после освобождения слота неудачным запросом: предикат `Condition.wait_for()` объявлен как `lambda processed=processed, reserved=reserved`, поэтому сохраняет старые значения счётчиков. В сценарии `max_pages=1`, когда первый запрос завершается ошибкой, ожидающие воркеры не видят уменьшение `reserved` и остаются заблокированными навсегда. Используй замыкание без аргументов по умолчанию: `lambda: ... processed + reserved < max_pages`. (`src/models/crawler.py`:473–479)  
+  
+• URL постоянных ошибок теряется в интеграции с `fetch_url()`: `execute_with_retry()` вызывается с замыканием `_attempt` без аргумента `url`, поэтому извлечение URL из `args` всегда возвращает пустую строку. В результате после HTTP 404 запрос корректно не повторяется, но `permanent_error_urls` остаётся пустым, а обязательный отчёт дня 5 неверен. Передавай URL в `RetryStrategy` явно либо добавь отдельный параметр контекста. (`src/models/crawler.py`:297–316, `src/models/retry_strategy.py`:164–186)
+
+---
+#### Исправлено:
+
+:::
+::::
