@@ -274,8 +274,7 @@ class AsyncCrawler:
 
                 Mirrors HttpClient.request(): on every retry after the first,
                 the connect/read/total timeout is increased so slow responses
-                get more time on subsequent attempts (mentor review, day 5,
-                item 2).
+                get more time on subsequent attempts.
                 """
                 attempt = 0
                 base_connect = (
@@ -294,13 +293,13 @@ class AsyncCrawler:
                     else 30
                 )
 
-                async def _attempt() -> str:
+                async def _attempt(url: str) -> str:
                     nonlocal attempt
                     call_kwargs: dict = {}
                     if attempt > 0:
                         # Increase timeout on each retry to allow slow
                         # responses more time to complete on subsequent
-                        # attempts.
+                        # attempts
                         call_kwargs["timeout"] = aiohttp.ClientTimeout(
                             connect=base_connect + (attempt * 10),
                             sock_read=base_sock_read + (attempt * 10),
@@ -311,9 +310,11 @@ class AsyncCrawler:
 
                 if self.retry_strategy is None:
                     # Should not happen: _fetch_with_retry_timeout is only
-                    # called from _execute_fetch when retry_strategy is set.
+                    # called from _execute_fetch when retry_strategy is set
                     raise RuntimeError("retry_strategy must be set")
-                return await self.retry_strategy.execute_with_retry(_attempt)
+                # We pass the URL explicitly so that RetryStrategy can extract it
+                # from args and write it to permanent_error_urls (day 5)
+                return await self.retry_strategy.execute_with_retry(_attempt, url)
 
             async def _execute_fetch() -> str:
                 """Execute the fetch, applying retry strategy if configured."""
@@ -400,7 +401,7 @@ class AsyncCrawler:
         respect_robots: bool = False,   #add from day 4
     ) -> list[dict]:
         if max_pages <= 0:
-            # No result slot can ever be reserved (mentor review, day 5)
+            # No result slot can ever be reserved (day 5)
             crawler_logger.warning(
                 f"crawl() called with max_pages={max_pages}; nothing to crawl"
             )
@@ -414,12 +415,6 @@ class AsyncCrawler:
         start_domain = urlparse(start_urls[0]).netloc if start_urls else ""
         start_time = time.time()
         processed = 0
-        # max_pages slot accounting (mentor review, day 5, item 1):
-        # `reserved` counts the slots taken by in-flight workers, so that
-        # checking "is a slot available" and taking it is one atomic
-        # operation guarded by results_lock. A plain max_pages_reached
-        # check can be passed by several workers simultaneously, after
-        # which each appends a result and the limit is exceeded.
         reserved = 0
         results_lock = asyncio.Lock()
         # Workers wait on this condition (bound to results_lock) until a
@@ -459,7 +454,7 @@ class AsyncCrawler:
                 slot_condition.notify_all()
 
         def _slot_available() -> bool:
-            """Вернуть True, если есть свободный слот max_pages для нового воркера."""
+            """Return True if a `max_pages` slot is available for reservation."""
             return (
                 crawl_stopping.is_set()
                 or max_pages_reached.is_set()
@@ -477,7 +472,7 @@ class AsyncCrawler:
                     queue.task_done()
                     continue
                 # Atomically reserve one of the remaining max_pages slots
-                # BEFORE processing the URL (mentor review, day 5, item 1)
+                # BEFORE processing the URL (day 5)
                 async with slot_condition:
                     await slot_condition.wait_for(_slot_available)
                     if (
