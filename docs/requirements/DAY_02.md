@@ -36,12 +36,14 @@ actions:
 ```bash
 pip install beautifulsoup4 lxml
 ```
+
 ### 2. Create the `HTMLParser` class
 Create an `HTMLParser` class with the following methods:
 - `async def parse_html(self, html: str, url: str) -> dict` — parse HTML
 - `extract_links(self, soup: BeautifulSoup, base_url: str) -> list[str]` — extract all links
 - `extract_text(self, soup: BeautifulSoup, selector: str = None) -> str` — extract text
 - `extract_metadata(self, soup: BeautifulSoup) -> dict` — extract metadata (_title, description, keywords_)
+  
 ### 3. Integrate with `AsyncCrawler`
 Extend `AsyncCrawler`:
 - Add an `async def fetch_and_parse(self, url: str) -> dict` method.
@@ -51,26 +53,31 @@ Extend `AsyncCrawler`:
     - `text` — main text
     - `links` — list of links (_absolute URLs_)
     - `metadata` — metadata
+
 ### 4. Handle relative link
 - 🔄 Convert relative links to absolute URLs.
 - 🔍 Filter out external links (_optional_).
 - ✅ Validate URLs before adding them.
+
 ### 5. Extract specific data
 Implement methods to extract:
 - 🖼️ All images with their `src` and `alt` attributes
 - 📰 All headings (_h1, h2, h3_)
 - 📊 Tables with data
 - 📝 Lists (_ul, ol_)
+
 ### 6. Handle parsing errors
 - ⚠️ Handle malformed HTML.
 - 📝 Log warnings during parsing.
 - 🔄 Return partial results when errors occur.
+
 ### 7. Demonstration
 Create a script that:
 - 📥 Fetches and parses several pages
 - 🔗 Extracts headings and links
 - 💾 Displays the results in a structured, readable format
 - 📊 Shows statistics (_number of links, text length_)
+
 **Example output:**
 ```json
 { 
@@ -82,6 +89,7 @@ Create a script that:
 	"images_count": 2 
 }
 ```
+
 ### 8. Testing
 - ✅ Test parsing valid HTML.
 - ⚠️ Test handling malformed HTML.

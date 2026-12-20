@@ -33,47 +33,59 @@ actions:
 | 9      | Testing                         | [x]  |
 
 ## 📋 Requirements
+
 ### 1. `RateLimiter` class
 Create a class for limiting request rates:
 - `__init__(self, requests_per_second: float = 1.0, per_domain: bool = True)`
 - `async def acquire(self, domain: str = None)` — wait for permission to make a request
 - 🔄 Support separate limits for each domain.
 - 🌍 Support a global limit (_when_ _`per_domain=False`_).
+
+
 ### 2. Integration with `AsyncCrawler`
 - ➕ Add `RateLimiter` to `AsyncCrawler`.
 - ⏱️ Apply limits before each request.
 - ⚙️ Support configurable delays between requests.
+
+
 ### 3. Parsing `robots.txt`
 Create a `RobotsParser` class:
 - `async def fetch_robots(self, base_url: str) -> dict` — fetch `robots.txt`
 - `can_fetch(self, url: str, user_agent: str = "*") -> bool` — check whether access is allowed
 - `get_crawl_delay(self, user_agent: str = "*") -> float` — get the delay specified in `robots.txt`
 - 💾 Cache rules for each domain.
+
+
 ### 4. Respecting `robots.txt`
 - 🔍 Check `robots.txt` before each request.
 - 🚫 Respect `Disallow` rules.
 - ⏰ Use delays specified by `Crawl-delay`.
 - 📝 Log blocked URLs.
+
 ### 5. Configurable delays
 Implement:
 - ⏱️ A minimum delay between requests (`min_delay`)
 - 🎲 A random delay to simulate human behavior (`jitter`)
 - 📈 Exponential backoff when errors occur
+
 ### 6. User-Agent management
 - 🤖 Configurable User-Agent
 - 🔄 User-Agent rotation (_optional_)
 - 📋 Respect `robots.txt` rules for the specific User-Agent
+
 ### 7. Rate monitoring
 Track and display:
 - ⚡ Current request rate (_requests per second_)
 - ⏱️ Average delay between requests
 - 🚫 Number of URLs blocked by `robots.txt`
+
 ### 8. Demonstration
 Create a script that:
 - 🌐 Crawls a website while respecting `robots.txt`
 - 🚦 Applies rate limiting
 - 📊 Displays delay statistics
 - 🚫 Demonstrates the blocking of disallowed URLs
+
 **Example configuration:**
 ```python
 crawler = AsyncCrawler(
@@ -84,6 +96,7 @@ crawler = AsyncCrawler(
     user_agent="MyBot/1.0"
 )
 ```
+
 ### 9. Testing
 - ✅ Test rate limiting for a single domain.
 - ✅ Test rate limiting across multiple domains.

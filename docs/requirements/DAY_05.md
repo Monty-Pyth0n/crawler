@@ -34,12 +34,14 @@ actions:
 | 11     | Testing                         | [x]  |
 
 ## 📋 Requirements
+
 ### 1. `RetryStrategy` class
 Create a class to manage retries:
 - `__init__(self, max_retries: int = 3, backoff_factor: float = 2.0, retry_on: list = None)`
 - `async def execute_with_retry(self, coro, *args, **kwargs)` — execute with retries
 - 📈 Use exponential backoff between attempts.
 - ⚙️ Support configurable error types for retries.
+- 
 ### 2. Error classification
 Define the following error types:
 - ⏰ **`TransientError`** — temporary errors (_timeouts, 503, 429_)
@@ -100,6 +102,7 @@ Create a script that:
 - 🔄 Demonstrates automatic retries
 - 📊 Displays error statistics
 - 📄 Saves an error report
+- 
 **Example:**
 ```python
 retry_strategy = RetryStrategy(
@@ -113,6 +116,7 @@ result = await retry_strategy.execute_with_retry(
     crawler.fetch_url, "https://example.com"
 )
 ```
+
 ### 11. Testing
 - ⏰ Test retries on timeouts.
 - 🔄 Test retries on 503 errors.
@@ -155,6 +159,8 @@ result = await retry_strategy.execute_with_retry(
 
 ---
 #### Исправлено:
+1. `lambda()` заменена на `_slot_available()`. Функция читает актуальные значения `processed` и `reserved` через замыкание enclosing scope при каждом вызове `wait_for() (`src/models/crawler.py`:461–468)
+2. `_attempt()` теперь принимает `url: str` параметр и теперь `url` передаётся явно в `execute_with_retry` (`src/models/crawler.py`:297, 318)
 
 :::
 ::::

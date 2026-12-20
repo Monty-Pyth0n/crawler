@@ -33,6 +33,7 @@ actions:
 | 9      | Testing                  | [x]  |
 
 ## 📋 Requirements
+
 ### 1. `CrawlerQueue` class
 Create a class to manage the URL queue:
 - `add_url(self, url: str, priority: int = 0)` — add a URL with a priority
@@ -40,11 +41,13 @@ Create a class to manage the URL queue:
 - `mark_processed(self, url: str)` — mark a URL as processed
 - `mark_failed(self, url: str, error: str)` — mark a URL as failed
 - `get_stats(self) -> dict` — return queue statistics
+
 ### 2. `SemaphoreManager` class
 Implement semaphore management:
 - 🚦 Limit the number of simultaneous requests to a single domain.
 - ⚡ Set a global concurrency limit.
 - 📊 Track active tasks.
+
 ### 3. Extended `AsyncCrawler`
 Add the following to `AsyncCrawler`:
 - `async def crawl(self, start_urls: list[str], max_pages: int = 100)` — the main crawling method
@@ -52,26 +55,31 @@ Add the following to `AsyncCrawler`:
 - ➕ Automatically add discovered links to the queue.
 - 📏 Limit crawl depth (`max_depth`).
 - 🔍 Filter out already visited URLs.
+
 ### 4. State management
 Implement:
 - `visited_urls: set` — a set of visited URLs
 - `failed_urls: dict` — a dictionary of failed URLs and their errors
 - `processed_urls: dict` — a dictionary of processed URLs and their results
+
 ### 5. Crawl depth control
 - 📏 Use a `max_depth` parameter to limit depth.
 - 📊 Track the current depth of each URL.
 - ⏭️ Skip links that exceed the maximum depth.
+
 ### 6. URL filtering
 Implement filters for:
 - 🏠 Same domain only (`same_domain_only`)
 - ❌ Excluding specific patterns (`exclude_patterns`)
 - ✅ Including only specific patterns (`include_patterns`)
+
 ### 7. Progress and statistics
 Display in real time:
 - 📄 Number of processed pages
 - ⏳ Number of URLs in the queue
 - ❌ Number of errors
 - ⚡ Processing speed (_pages per second_)
+
 #### 8. Demonstration
 Create a script that:
 - 📍 Starts with one or more seed URLs
@@ -92,6 +100,7 @@ async def main():
 	
 asyncio.run(main())
 ```
+
 ### 9. Testing
 - ✅ Test the priority queue.
 - 📏 Test the depth limit.
