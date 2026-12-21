@@ -4,7 +4,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from src.politeness.rate_limiter import RateLimiter
 from src.politeness.robots_parser import RobotsParser
 
-from .mocks import _MockResponse, _MockSession, _MockSessionWithHeaders
+from .mocks import (
+    _MockResponse,
+    _MockSession,
+    _MockSessionWithHeaders,
+)
 
 # ======================================
 # Day 4: Rate Limiting and Politeness Rules

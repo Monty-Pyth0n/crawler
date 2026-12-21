@@ -108,7 +108,7 @@ async def test_retry_strategy_exponential_backoff_delays():
         max_retries=3, backoff_factor=2.0, retry_on=[NetworkError]
     )
     with patch(
-        "src.models.retry_strategy.asyncio.sleep", new=fake_sleep
+        "src.http.retry_strategy.asyncio.sleep", new=fake_sleep
     ):
         with pytest.raises(NetworkError):
             await strategy.execute_with_retry(always_fail)
@@ -166,7 +166,7 @@ async def test_retry_strategy_per_type_backoff_factor():
         retry_config={TransientError: {"backoff_factor": 3.0}},
     )
     with patch(
-        "src.models.retry_strategy.asyncio.sleep", new=fake_sleep
+        "src.http.retry_strategy.asyncio.sleep", new=fake_sleep
     ):
         with pytest.raises(TransientError):
             await strategy.execute_with_retry(flaky)

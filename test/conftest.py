@@ -1,6 +1,6 @@
 import pytest_asyncio
 
-from src.models import AsyncCrawler
+from src.crawler import AsyncCrawler
 
 
 @pytest_asyncio.fixture

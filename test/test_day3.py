@@ -1,9 +1,7 @@
 import asyncio
 
-from src.exceptions import (
-    HttpError,
-)
-from src.crawler import CrawlerQueue
+from src.engine import CrawlerQueue
+from src.exceptions import HttpError
 
 # ======================================
 # Day 3: Managing Concurrency and Queues

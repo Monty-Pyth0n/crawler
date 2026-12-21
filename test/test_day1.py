@@ -9,7 +9,11 @@ from src.exceptions import (
     HttpError,
 )
 
-from .mocks import _MockGetTimeout, _MockResponse, _MockSession
+from .mocks import (
+    _MockGetTimeout,
+    _MockResponse,
+    _MockSession,
+)
 
 # ======================================
 # Day 1: Basic Asynchronous HTTP Client
