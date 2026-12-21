@@ -1,0 +1,94 @@
+import time
+
+from src.crawler import AsyncCrawler
+from src.logger import crawler_logger
+
+
+async def download_sequential(crawler: AsyncCrawler, urls: list[str]
+    ) -> list[tuple[str, str | None]]:
+    """Downloading URLs sequentially."""
+    results: list[tuple[str, str | None]] = []
+    for url in urls:
+        try:
+            text = await crawler.fetch_url(url)
+            results.append((url, text))
+            crawler_logger.info(f"[OK] {url} — {len(text)} characters")
+        except Exception as exc:
+            results.append((url, None))
+            crawler_logger.error(f"[FAIL] {url} — {type(exc).__name__}: {exc}")
+    return results
+
+
+async def download_parallel(crawler: AsyncCrawler, urls: list[str]
+    ) -> list[tuple[str, str | None]]:
+    """Parallel URL downloads."""
+    results_dict = await crawler.fetch_urls(urls)
+    results: list[tuple[str, str | None]] = []
+    for url in urls:
+        text = results_dict.get(url)
+        if text is not None:
+            results.append((url, text))
+            crawler_logger.info(f"[OK] {url} — {len(text)} characters")
+        else:
+            results.append((url, None))
+            crawler_logger.error(f"[FAIL] {url} — download error")
+    return results
+
+
+async def demo_day1():
+    """Day 1: Basic Asynchronous HTTP Client Demo"""
+    print("===============================")
+    print("Basic Asynchronous HTTP Client")
+    print("===============================")
+
+    urls = [
+        "https://example.com",
+        "https://example.org",
+        "https://httpbin.org/delay/1",
+        "https://httpbin.org/delay/1",
+        "https://httpbin.org/delay/1",
+        "https://httpbin.org/delay/1",
+        "https://httpbin.org/delay/1",
+        "https://httpbin.org/status/404",
+        "https://httpbin.org/status/500",
+        "https://nonexistent.invalid.domain",
+        "https://example.com",
+    ]
+
+    crawler = AsyncCrawler(max_concurrent=5)
+
+    try:
+        # Downloading URLs sequentially
+        print("\n--- Downloading URLs sequentially ---\n")
+        start_seq = time.perf_counter()
+        seq_results = await download_sequential(crawler, urls)
+        seq_time = time.perf_counter() - start_seq
+        seq_success = sum(1 for _, text in seq_results if text is not None)
+        print(f"\nSequential download time: {seq_time:.2f} sec")
+        print(f"Downloaded successfully: {seq_success} out of {len(urls)}")
+
+        # Close the current session and create a new one for parallel downloads
+        await crawler.close()
+        crawler = AsyncCrawler(max_concurrent=3)
+
+        # Parallel URL downloads
+        print("\n--- Parallel URL downloads ---\n")
+        start_par = time.perf_counter()
+        par_results = await download_parallel(crawler, urls)
+        par_time = time.perf_counter() - start_par
+        par_success = sum(1 for _, text in par_results if text is not None)
+        print(f"\nParallel download time: {par_time:.2f} sec")
+        print(f"Downloaded successfully: {par_success} out of {len(urls)}")
+
+        # Comparison
+        print("\n--- COMPARISON ---\n")
+        speedup = seq_time / par_time if par_time > 0 else 0
+        print(f"Sequentially: {seq_time:.2f} sec")
+        print(f"Parallel:     {par_time:.2f} sec")
+        print(f"Acceleration:       {speedup:.2f}x")
+        print(f"Time Savings: "
+              f"{seq_time - par_time:.2f} sec ({(1 - par_time / seq_time) * 100:.1f}%)"
+              )
+
+    finally:
+        await crawler.close()
