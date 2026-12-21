@@ -9,12 +9,12 @@ from src.exceptions import (
     PermanentError,
     TransientError,
 )
-from src.models.circuit_breaker import (
+from src.http.circuit_breaker import (
     CircuitBreaker,
     CircuitBreakerOpenError,
     CircuitState,
 )
-from src.models.retry_strategy import RetryStrategy
+from src.http.retry_strategy import RetryStrategy
 
 from .mocks import _MockResponse, _MockSession
 

@@ -1,4 +1,4 @@
-from src.models.html_parser import HTMLParser
+from src.parsing.html_parser import HTMLParser
 
 # ======================================
 # Day 2: HTML Parsing and Data Extraction

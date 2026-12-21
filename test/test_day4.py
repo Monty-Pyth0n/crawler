@@ -1,8 +1,8 @@
 import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from src.models.rate_limiter import RateLimiter
-from src.models.robots_parser import RobotsParser
+from src.politeness.rate_limiter import RateLimiter
+from src.politeness.robots_parser import RobotsParser
 
 from .mocks import _MockResponse, _MockSession, _MockSessionWithHeaders
 
