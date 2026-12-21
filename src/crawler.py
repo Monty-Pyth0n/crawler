@@ -6,7 +6,9 @@ from urllib.parse import urlparse
 
 import aiohttp
 
-from ..exceptions import (
+from .engine.crawler_queue import CrawlerQueue
+from .engine.semaphore_manager import SemaphoreManager
+from .exceptions import (
     CircuitBreakerOpenError,
     CrawlerTimeoutError,
     HttpError,
@@ -14,15 +16,13 @@ from ..exceptions import (
     PermanentError,
     TransientError,
 )
-from ..logger import crawler_logger
-from ..utilis import display_progress, display_summary
-from .circuit_breaker import CircuitBreaker
-from .crawler_queue import CrawlerQueue
-from .html_parser import HTMLParser
-from .rate_limiter import RateLimiter
-from .retry_strategy import RetryStrategy
-from .robots_parser import RobotsParser
-from .semaphore_manager import SemaphoreManager
+from .http.circuit_breaker import CircuitBreaker
+from .http.retry_strategy import RetryStrategy
+from .logger import crawler_logger
+from .parsing.html_parser import HTMLParser
+from .politeness.rate_limiter import RateLimiter
+from .politeness.robots_parser import RobotsParser
+from .utilis import display_progress, display_summary
 
 # ======================================
 # Day 1: Basic Asynchronous HTTP Client
