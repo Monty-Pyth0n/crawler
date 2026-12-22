@@ -72,8 +72,8 @@ async def test_robots_respects_specific_user_agent(crawler_factory):
         return_value={"rules": [], "crawl_delay": None}
     )
     mock_robots.can_fetch = MagicMock(return_value=True)
-    crawler._robots_parser = mock_robots
-    crawler._respect_robots = True
+    crawler.politeness.robots_parser = mock_robots
+    crawler.politeness.respect_robots = True
     response = _MockResponse(text="<html>ok</html>")
     session = _MockSession(response)
     with patch.object(crawler.http_client, "get_session", return_value=session):
