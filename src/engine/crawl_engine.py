@@ -77,12 +77,6 @@ class CrawlEngine:
             self._crawler.politeness.robots_parser = RobotsParser()
             self._crawler.politeness.respect_robots = True
 
-        async def _release_reserved_slot() -> None:
-            nonlocal reserved
-            async with slot_condition:
-                reserved -= 1
-                slot_condition.notify_all()
-
         def _slot_available() -> bool:
             return (
                 crawl_stopping.is_set()
@@ -90,7 +84,30 @@ class CrawlEngine:
                 or processed + reserved < max_pages
             )
 
+        async def _reserve_slot() -> bool:
+            """Reserve a slot for a result if available,
+            or return False if the crawl is stopping or max_pages reached."""
+            nonlocal reserved
+
+            async with slot_condition:
+                await slot_condition.wait_for(_slot_available)
+
+                if crawl_stopping.is_set() or max_pages_reached.is_set():
+                    return False
+
+                reserved += 1
+                return True
+
+        async def _release_reserved_slot() -> None:
+            """Release a reserved slot when a URL fails to produce a result."""
+            nonlocal reserved
+            async with slot_condition:
+                reserved -= 1
+                slot_condition.notify_all()
+
+
         def _log_progress() -> None:
+            """Log the current progress of the crawl."""
             display_progress(
                 processed=processed,
                 queue_size=queue.get_stats()["queued"],
@@ -98,76 +115,94 @@ class CrawlEngine:
                 start_time=start_time,
             )
 
+        async def _process_url(url: str, depth: int) -> None:
+            """Process a single URL: fetch, parse, and enqueue links."""
+            nonlocal processed, reserved
+
+            if url in self._crawler.visited_urls:
+                return
+
+            self._crawler.visited_urls.add(url)
+
+            try:
+                parsed = await self._crawler.fetch_and_parse(url)
+
+            except Exception as exc:
+                self._crawler.failed_urls[url] = str(exc)
+                crawler_logger.error(f"Failed to crawl: {url}")
+                queue.mark_failed(url, str(exc))
+                _log_progress()
+                raise
+
+            async with results_lock:
+                self._crawler.processed_urls[url] = parsed
+                results.append(parsed)
+                processed += 1
+                reserved -= 1
+
+                if processed >= max_pages:
+                    max_pages_reached.set()
+                    slot_condition.notify_all()
+                _log_progress()
+
+            if depth < max_depth and not max_pages_reached.is_set():
+                for link in parsed["links"]:
+                    if (
+                        link not in self._crawler.visited_urls
+                        and url_allowed(
+                            link,
+                            start_domain,
+                            same_domain_only,
+                            exclude_patterns,
+                            include_patterns,
+                        )
+                    ):
+                        queue.add_url(
+                            link,
+                            priority=depth + 1,
+                            depth=depth + 1,
+                        )
+
         async def worker() -> None:
+            """Worker task that processes URLs from the queue."""
             nonlocal processed, reserved
             while True:
                 url = await queue.get_next()
+
                 if url is None:
                     break
-                if max_pages_reached.is_set() or crawl_stopping.is_set():
-                    queue.task_done()
-                    continue
 
-                # Reserve a slot before processing the URL (day 5)
-                async with slot_condition:
-                    await slot_condition.wait_for(_slot_available)
-                    if crawl_stopping.is_set() or max_pages_reached.is_set():
-                        queue.task_done()
-                        continue
-                    reserved += 1
-
-                depth = queue.get_url_depth(url)
+                reserved_slot = False
+                semaphore_acquired = False
                 domain = urlparse(url).netloc
-                await semaphore_manager.acquire(domain)
+
                 try:
-                    if url in self._crawler.visited_urls:
-                        # No result will be produced: give the slot back
-                        await _release_reserved_slot()
+                    if max_pages_reached.is_set() or crawl_stopping.is_set():
                         continue
 
-                    self._crawler.visited_urls.add(url)
-                    try:
-                        parsed = await self._crawler.fetch_and_parse(url)
-                        async with results_lock:
-                            self._crawler.processed_urls[url] = parsed
-                            results.append(parsed)
-                            processed += 1
-                            # The reserved slot became a collected result
-                            reserved -= 1
-                            if processed >= max_pages:
-                                max_pages_reached.set()
-                                # Wake workers waiting for a slot:
-                                # the limit is now full
-                                slot_condition.notify_all()
-                        _log_progress()
+                    # Reserve a slot before processing the URL (day 5)
+                    if not await _reserve_slot():
+                        continue
 
-                        if depth < max_depth and not max_pages_reached.is_set():
-                            for link in parsed["links"]:
-                                if (
-                                    link not in self._crawler.visited_urls
-                                    and url_allowed(
-                                        link,
-                                        start_domain,
-                                        same_domain_only,
-                                        exclude_patterns,
-                                        include_patterns,
-                                    )
-                                ):
-                                    queue.add_url(
-                                        link,
-                                        priority=depth + 1,
-                                        depth=depth + 1,
-                                    )
-                    except Exception as exc:
-                        self._crawler.failed_urls[url] = str(exc)
-                        crawler_logger.error(f"Failed to crawl: {url}")
-                        queue.mark_failed(url, str(exc))
-                        # The failed URL produced no result: give its
-                        # reserved slot back so another URL can be crawled
-                        await _release_reserved_slot()
-                        _log_progress()
+                    reserved_slot = True
+
+                    await semaphore_manager.acquire(domain)
+                    semaphore_acquired = True
+
+                    depth = queue.get_url_depth(url)
+
+                    await _process_url(url, depth)
+
+                    # Successful processing consumes the reserved slot.
+                    reserved_slot = False
+
                 finally:
-                    semaphore_manager.release(domain)
+                    if semaphore_acquired:
+                        semaphore_manager.release(domain)
+
+                    if reserved_slot:
+                        await _release_reserved_slot()
+
                     queue.task_done()
 
         workers = [

@@ -150,6 +150,7 @@ class HttpClient:
         )
 
         async def _single_request(**inner_kwargs: Any) -> str:
+            """Perform a single HTTP request, applying retry logic if configured."""
             nonlocal attempt
             merged = dict(kwargs)
             merged.update(inner_kwargs)

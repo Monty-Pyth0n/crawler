@@ -76,6 +76,8 @@ class AsyncCrawler:
 
 
     async def fetch_url(self, url: str) -> str:
+        """Fetch a single URL asynchronously, applying politeness rules
+        and circuit breaker if configured."""
         async with self._semaphore:
             domain = urlparse(url).netloc
             user_agent = await self.politeness.get_user_agent()
@@ -159,6 +161,7 @@ class AsyncCrawler:
 
     # add from day 2: HTML Parsing and Data Extraction
     async def fetch_and_parse(self, url: str) -> dict:
+        """Fetch a URL and parse its HTML content, returning structured data."""
         html = await self.fetch_url(url)
         parsed = await self._parser.parse_html(html, url)
         return {
@@ -181,6 +184,9 @@ class AsyncCrawler:
         include_patterns: list[str] | None = None,
         respect_robots: bool = False,
     ) -> list[dict]:
+        """Crawl the web starting from the given URLs.
+                Return: a list of parsed results
+        """
 
         engine = CrawlEngine(self)
         return await engine.run(
