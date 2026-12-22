@@ -50,16 +50,10 @@ class AsyncCrawler:
     ):
         self.max_concurrent = max_concurrent
         self._semaphore = asyncio.Semaphore(max_concurrent)
-        self._timeout = aiohttp.ClientTimeout(
-            connect=10,
-            sock_read=10,
-            total=30,
-        )
         _ssl_context = ssl.create_default_context()
         _ssl_context.check_hostname = False
         _ssl_context.verify_mode = ssl.CERT_NONE
         self.http_client = HttpClient(
-            timeout=self._timeout,
             ssl_context=_ssl_context,
             connector_limit=self.max_concurrent,
         )
@@ -220,51 +214,26 @@ class AsyncCrawler:
                         self._delay_samples = self._delay_samples[-self._max_samples:]
                 self._last_request_time[domain] = now
 
-            session = await self.http_client.get_session()
             crawler_logger.info(f"Starting download: {url} (User-Agent: {user_agent})")
 
             async def _fetch_once(url: str, **kwargs) -> str:
-                """Perform a single HTTP request, converting low-level exceptions."""
-                try:
-                    async with session.get(
-                        url,
-                        headers={"User-Agent": user_agent},
-                        **kwargs,
-                    ) as response:
-                        response.raise_for_status()
-                        text = await response.text()
-                        crawler_logger.info(f"Download completed: {url}")
-                        # Reset error count on success
-                        self._error_count[domain] = 0
-                        # Record request for monitoring (day 4)
-                        self._request_count += 1
-                        self._request_times.append(now)
-                        if len(self._request_times) > self._max_samples:
-                            self._request_times = (
-                                self._request_times[-self._max_samples:]
-                            )
-                        return text
-                except aiohttp.ClientResponseError as exc:
-                    # add from day 5: Error Handling and Automatic Retries
-                    status = exc.status
-                    crawler_logger.error(f"HTTP error for {url}: {status}")
-                    if status in {429, 500, 503}:
-                        raise TransientError(
-                            f"HTTP {status} for {url}: {exc}"
-                        ) from exc
-                    if status in {401, 403, 404}:
-                        raise PermanentError(
-                            f"HTTP {status} for {url}: {exc}"
-                        ) from exc
-                    raise HttpError(f"HTTP error for {url}: {exc}") from exc
-                except asyncio.TimeoutError as exc:
-                    crawler_logger.error(f"Timeout for {url}: {type(exc).__name__}")
-                    raise CrawlerTimeoutError(f"Timeout for {url}: {exc}") from exc
-                except aiohttp.ClientError as exc:
-                    crawler_logger.error(
-                        f"Network error for {url}: {type(exc).__name__}"
+                """Perform a single HTTP request via HttpClient, converting low-level exceptions."""
+                text = await self.http_client.get(
+                    url,
+                    headers={"User-Agent": user_agent},
+                    **kwargs,
+                )
+                crawler_logger.info(f"Download completed: {url}")
+                # Reset error count on success
+                self._error_count[domain] = 0
+                # Record request for monitoring (day 4)
+                self._request_count += 1
+                self._request_times.append(now)
+                if len(self._request_times) > self._max_samples:
+                    self._request_times = (
+                        self._request_times[-self._max_samples:]
                     )
-                    raise NetworkError(f"Network error for {url}: {exc}") from exc
+                return text
 
             async def _fetch_with_retry_timeout() -> str:
                 """Execute _fetch_once with retry, increasing timeout on each attempt.
@@ -275,18 +244,18 @@ class AsyncCrawler:
                 """
                 attempt = 0
                 base_connect = (
-                    self._timeout.connect
-                    if self._timeout.connect is not None
+                    self.http_client._timeout.connect
+                    if self.http_client._timeout.connect is not None
                     else 10
                 )
                 base_sock_read = (
-                    self._timeout.sock_read
-                    if self._timeout.sock_read is not None
+                    self.http_client._timeout.sock_read
+                    if self.http_client._timeout.sock_read is not None
                     else 10
                 )
                 base_total = (
-                    self._timeout.total
-                    if self._timeout.total is not None
+                    self.http_client._timeout.total
+                    if self.http_client._timeout.total is not None
                     else 30
                 )
 
