@@ -1,7 +1,6 @@
 import asyncio
 import random
 import time
-from urllib.parse import urlparse
 
 from ..logger import crawler_logger
 from .rate_limiter import RateLimiter
