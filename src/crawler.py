@@ -13,8 +13,6 @@ from .exceptions import (
     CrawlerTimeoutError,
     HttpError,
     NetworkError,
-    PermanentError,
-    TransientError,
 )
 from .http.circuit_breaker import CircuitBreaker
 from .http.http_client import HttpClient
@@ -58,6 +56,7 @@ class AsyncCrawler:
             ssl_context=_ssl_context,
             connector_limit=self.max_concurrent,
         )
+        # HTML parsing (day 2)
         self._parser = HTMLParser()
         # State management (day 3)
         self.visited_urls: set[str] = set()
@@ -79,10 +78,10 @@ class AsyncCrawler:
             )
         if respect_robots:
             self.politeness.robots_parser = RobotsParser(user_agent=user_agent)
-        # Retry strategy (day 5)
+        # Retry strategy and Circuit breaker (day 5)
         self.retry_strategy: RetryStrategy | None = retry_strategy
-        # Circuit breaker (day 5)
         self.circuit_breaker: CircuitBreaker | None = circuit_breaker
+
 
     async def fetch_url(self, url: str) -> str:
         async with self._semaphore:
@@ -194,7 +193,9 @@ class AsyncCrawler:
                 # legacy per-domain error counter.
                 raise
 
+
     async def fetch_urls(self, urls: list[str]) -> dict[str, str]:
+        """Fetch multiple URLs in parallel, returning a dict of results."""
         tasks = [self.fetch_url(url) for url in urls]
         results = await asyncio.gather(*tasks, return_exceptions=True)
         return {
@@ -203,7 +204,9 @@ class AsyncCrawler:
             if not isinstance(result, BaseException)
         }
 
+
     async def close(self) -> None:
+        """Close the crawler and its resources."""
         await self.http_client.close()
         if self.politeness.robots_parser is not None:
             close_method = getattr(
@@ -214,19 +217,6 @@ class AsyncCrawler:
             ):
                 await self.politeness.robots_parser.close()
 
-    # add from day 4
-    def get_monitoring_stats(self) -> dict:
-        """Return rate monitoring statistics (day 4).
-
-        Computes:
-        - request_count: total successful requests made
-        - request_rate_per_second: requests per second over the last 60 seconds
-        - average_delay_seconds: average inter-request delay across samples
-        - robots_blocked_count: number of URLs blocked by robots.txt
-        """
-        return self.politeness.get_monitoring_stats() | (
-            self.retry_strategy.stats.snapshot() if self.retry_strategy else {}
-        )
 
     # add from day 2: HTML Parsing and Data Extraction
     async def fetch_and_parse(self, url: str) -> dict:
@@ -239,6 +229,7 @@ class AsyncCrawler:
             "links": parsed["links"],
             "metadata": parsed["metadata"],
         }
+
 
     # add from day 3: Managing Concurrency and Queues
     async def crawl(
@@ -285,18 +276,6 @@ class AsyncCrawler:
             self.politeness.robots_parser = RobotsParser()
             self.politeness.respect_robots = True
 
-        # # Track last request time per domain for crawl-delay enforcement (day 4)
-        # last_request_time: dict[str, float] = {}
-        # # Per-domain locks for local last_request_time in crawl()
-        # crawl_domain_locks: dict[str, asyncio.Lock] = {}
-        # crawl_domain_locks_lock = asyncio.Lock()
-
-        # async def _get_crawl_domain_lock(domain: str) -> asyncio.Lock:
-        #     async with crawl_domain_locks_lock:
-        #         if domain not in crawl_domain_locks:
-        #             crawl_domain_locks[domain] = asyncio.Lock()
-        #         return crawl_domain_locks[domain]
-
         async def _release_reserved_slot() -> None:
             """Return a reserved max_pages slot and wake waiting workers."""
             nonlocal reserved
@@ -341,29 +320,6 @@ class AsyncCrawler:
                         # No result will be produced: give the slot back
                         await _release_reserved_slot()
                         continue
-                    # Check robots.txt before crawling (day 4)
-                    if (
-                        self.politeness.respect_robots
-                        and self.politeness.robots_parser is not None
-                    ):
-
-                        try:
-                            base_url = f"{urlparse(url).scheme}://{domain}"
-                            user_agent = await self.politeness.get_user_agent()
-                            await self.politeness.check_robots_and_apply_crawl_delay(
-                                url, user_agent, domain, base_url
-                            )
-                        except PermissionError:
-                            self.failed_urls[url] = "Blocked by robots.txt"
-                            queue.mark_failed(url, "Blocked by robots.txt")
-                            # No result will be produced: give the slot back
-                            await _release_reserved_slot()
-                            continue
-                        except Exception as exc:
-                            # If robots.txt cannot be fetched, allow crawling
-                            crawler_logger.warning(
-                                f"Could not fetch robots.txt for {domain}: {exc}"
-                            )
                     self.visited_urls.add(url)
                     try:
                         parsed = await self.fetch_and_parse(url)
@@ -447,3 +403,10 @@ class AsyncCrawler:
         )
         return results
 
+
+    # add from day 4: Rate Limiting and Politeness Rules
+    def get_monitoring_stats(self) -> dict:
+        """Return rate monitoring statistics."""
+        return self.politeness.get_monitoring_stats() | (
+            self.retry_strategy.stats.snapshot() if self.retry_strategy else {}
+        )
