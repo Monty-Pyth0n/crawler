@@ -1,5 +1,5 @@
 import asyncio
-import random
+import inspect
 import ssl
 import time
 from urllib.parse import urlparse
@@ -21,6 +21,7 @@ from .http.http_client import HttpClient
 from .http.retry_strategy import RetryStrategy
 from .logger import crawler_logger
 from .parsing.html_parser import HTMLParser
+from .politeness.politeness_manager import PolitenessManager
 from .politeness.rate_limiter import RateLimiter
 from .politeness.robots_parser import RobotsParser
 from .utilis import (
@@ -62,162 +63,58 @@ class AsyncCrawler:
         self.visited_urls: set[str] = set()
         self.failed_urls: dict[str, str] = {}
         self.processed_urls: dict[str, dict] = {}
-        # Rate limiter (day 4)
-        self._rate_limiter: RateLimiter | None = None
+        # Politeness manager (day 4)
+        self.politeness = PolitenessManager(
+            user_agent=user_agent,
+            user_agents=user_agents,
+            rotate_user_agent=rotate_user_agent,
+            min_delay=min_delay,
+            jitter=jitter,
+            respect_robots=respect_robots,
+        )
         if requests_per_second is not None:
-            self._rate_limiter = RateLimiter(
+            self.politeness.rate_limiter = RateLimiter(
                 requests_per_second=requests_per_second,
                 per_domain=per_domain,
             )
-        # User-Agent (day 4)
-        self.user_agent = user_agent
-        self.rotate_user_agent = rotate_user_agent
-        self._user_agent_index = 0
-        self._user_agent_lock = asyncio.Lock()
-        if user_agents is not None:
-            self._user_agents: list[str] | None = list(user_agents)
-        elif rotate_user_agent:
-            self._user_agents = [user_agent]
-        else:
-            self._user_agents = None
-
-        # Robots parser (day 4)
-        self._respect_robots = respect_robots
-        self._robots_parser: RobotsParser | None = None
         if respect_robots:
-            self._robots_parser = RobotsParser(user_agent=user_agent)
-        # Track last request time per domain for crawl-delay enforcement (day 4)
-        self._last_request_time: dict[str, float] = {}
-        # Per-domain locks to protect _last_request_time from concurrent access (day 4)
-        self._domain_locks: dict[str, asyncio.Lock] = {}
-        self._domain_locks_lock = asyncio.Lock()
-        # Configurable delays (day 4)
-        self.min_delay = min_delay
-        self.jitter = jitter
-        # Track error count per domain for exponential backoff (day 4)
-        self._error_count: dict[str, int] = {}
-        # Rate monitoring state (day 4)
-        self._request_count = 0
-        self._request_times: list[float] = []
-        self._delay_samples: list[float] = []
-        self._robots_blocked_count = 0
-        self._max_samples = 1000  # cap to avoid unbounded growth
+            self.politeness.robots_parser = RobotsParser(user_agent=user_agent)
         # Retry strategy (day 5)
         self.retry_strategy: RetryStrategy | None = retry_strategy
         # Circuit breaker (day 5)
         self.circuit_breaker: CircuitBreaker | None = circuit_breaker
 
-    #add from day 4: Rate Limiting and Politeness Rules
-    async def _get_user_agent(self) -> str:
-        """Return the User-Agent to use for the next request.
-
-        If rotation is enabled, cycle through the configured user agents.
-        Otherwise return the single configured user agent.
-        """
-        if self.rotate_user_agent and self._user_agents:
-            async with self._user_agent_lock:
-                ua = self._user_agents[self._user_agent_index % len(self._user_agents)]
-                self._user_agent_index += 1
-                return ua
-        return self.user_agent
-
-    #add from day 4
-    async def _get_domain_lock(self, domain: str) -> asyncio.Lock:
-        """Return a per-domain lock for protecting _last_request_time access."""
-        async with self._domain_locks_lock:
-            if domain not in self._domain_locks:
-                self._domain_locks[domain] = asyncio.Lock()
-            return self._domain_locks[domain]
-
     async def fetch_url(self, url: str) -> str:
         async with self._semaphore:
             domain = urlparse(url).netloc
-            user_agent = await self._get_user_agent()
+            user_agent = await self.politeness.get_user_agent()
 
             # Apply rate limit before making the request (day 4)
-            if self._rate_limiter is not None:
-                await self._rate_limiter.acquire(domain)
+            await self.politeness.acquire_rate_limit(domain)
 
             # Check robots.txt before each request (day 4)
-            if self._respect_robots and self._robots_parser is not None:
-                base_url = f"{urlparse(url).scheme}://{domain}"
-                try:
-                    await self._robots_parser.fetch_robots(base_url)
-                    if not self._robots_parser.can_fetch(url, user_agent):
-                        crawler_logger.warning(f"Blocked by robots.txt: {url}")
-                        self.failed_urls[url] = "Blocked by robots.txt"
-                        self._robots_blocked_count += 1
-                        raise PermissionError(f"Blocked by robots.txt: {url}")
-                    # Apply crawl-delay from robots.txt
-                    crawl_delay = self._robots_parser.get_crawl_delay_for_domain(domain)
-                    if crawl_delay and crawl_delay > 0:
-                        domain_lock = await self._get_domain_lock(domain)
-                        async with domain_lock:
-                            now = time.monotonic()
-                            last_time = self._last_request_time.get(domain, 0)
-                            elapsed = now - last_time
-                            if elapsed < crawl_delay:
-                                await asyncio.sleep(crawl_delay - elapsed)
-                            self._last_request_time[domain] = time.monotonic()
-                except PermissionError:
-                    raise
-                except Exception as exc:
-                    # If robots.txt cannot be fetched, allow crawling
-                    crawler_logger.warning(
-                        f"Could not fetch robots.txt for {domain}: {exc}"
-                    )
+            base_url = f"{urlparse(url).scheme}://{domain}"
+            try:
+                await self.politeness.check_robots_and_apply_crawl_delay(
+                    url, user_agent, domain, base_url
+                )
+            except PermissionError:
+                self.failed_urls[url] = "Blocked by robots.txt"
+                raise
 
             # Apply configurable delays: min_delay + jitter (day 4)
-            if self.min_delay > 0 or self.jitter > 0:
-                domain_lock = await self._get_domain_lock(domain)
-                async with domain_lock:
-                    now = time.monotonic()
-                    last_time = self._last_request_time.get(domain, 0)
-                    elapsed = now - last_time
-
-                    # Calculate base delay: max of min_delay
-                    # and any remaining crawl-delay
-                    base_delay = self.min_delay
-                    if self._respect_robots and self._robots_parser is not None:
-                        crawl_delay = (
-                            self._robots_parser
-                            .get_crawl_delay_for_domain(domain)
-                        )
-                        if crawl_delay and crawl_delay > base_delay:
-                            base_delay = crawl_delay
-
-                    # Apply exponential backoff based on error count
-                    error_count = self._error_count.get(domain, 0)
-                    if error_count > 0:
-                        backoff = min(2 ** error_count, 60)  # Cap at 60 seconds
-                        base_delay = max(base_delay, backoff)
-
-                    if elapsed < base_delay:
-                        await asyncio.sleep(base_delay - elapsed)
-
-                    # Add jitter (random delay)
-                    if self.jitter > 0:
-                        jitter_delay = random.uniform(0, self.jitter)
-                        await asyncio.sleep(jitter_delay)
-
-                    self._last_request_time[domain] = time.monotonic()
+            await self.politeness.apply_delays(domain)
 
             # Record inter-request delay for monitoring (day 4)
-            domain_lock = await self._get_domain_lock(domain)
-            async with domain_lock:
-                now = time.monotonic()
-                last_time = self._last_request_time.get(domain, 0)
-                if last_time > 0:
-                    delay = now - last_time
-                    self._delay_samples.append(delay)
-                    if len(self._delay_samples) > self._max_samples:
-                        self._delay_samples = self._delay_samples[-self._max_samples:]
-                self._last_request_time[domain] = now
+            request_time = await self.politeness.record_timing(domain)
 
             crawler_logger.info(f"Starting download: {url} (User-Agent: {user_agent})")
 
             async def _fetch_once(url: str, **kwargs) -> str:
-                """Perform a single HTTP request via HttpClient, converting low-level exceptions."""
+                """
+                Perform a single HTTP request via HttpClient,
+                converting low-level exceptions.
+                """
                 text = await self.http_client.get(
                     url,
                     headers={"User-Agent": user_agent},
@@ -225,14 +122,9 @@ class AsyncCrawler:
                 )
                 crawler_logger.info(f"Download completed: {url}")
                 # Reset error count on success
-                self._error_count[domain] = 0
+                self.politeness.reset_error_count(domain)
                 # Record request for monitoring (day 4)
-                self._request_count += 1
-                self._request_times.append(now)
-                if len(self._request_times) > self._max_samples:
-                    self._request_times = (
-                        self._request_times[-self._max_samples:]
-                    )
+                self.politeness.record_request(request_time)
                 return text
 
             async def _fetch_with_retry_timeout() -> str:
@@ -295,7 +187,7 @@ class AsyncCrawler:
                     return await self.circuit_breaker.call(domain, _execute_fetch)
                 return await _execute_fetch()
             except (HttpError, CrawlerTimeoutError, NetworkError):
-                self._error_count[domain] = self._error_count.get(domain, 0) + 1
+                self.politeness.increment_error_count(domain)
                 raise
             except CircuitBreakerOpenError:
                 # Domain blocked by circuit breaker; do not increment the
@@ -313,6 +205,14 @@ class AsyncCrawler:
 
     async def close(self) -> None:
         await self.http_client.close()
+        if self.politeness.robots_parser is not None:
+            close_method = getattr(
+                self.politeness.robots_parser, "close", None
+            )
+            if close_method is not None and inspect.iscoroutinefunction(
+                close_method
+            ):
+                await self.politeness.robots_parser.close()
 
     # add from day 4
     def get_monitoring_stats(self) -> dict:
@@ -324,23 +224,9 @@ class AsyncCrawler:
         - average_delay_seconds: average inter-request delay across samples
         - robots_blocked_count: number of URLs blocked by robots.txt
         """
-        now = time.monotonic()
-        recent = [
-            t for t in self._request_times if now - t <= 60.0
-        ]
-        request_rate = len(recent) / 60.0 if recent else 0.0
-
-        if self._delay_samples:
-            average_delay = sum(self._delay_samples) / len(self._delay_samples)
-        else:
-            average_delay = 0.0
-
-        return {
-            "request_count": self._request_count,
-            "request_rate_per_second": round(request_rate, 4),
-            "average_delay_seconds": round(average_delay, 6),
-            "robots_blocked_count": self._robots_blocked_count,
-        } | (self.retry_strategy.stats.snapshot() if self.retry_strategy else {})
+        return self.politeness.get_monitoring_stats() | (
+            self.retry_strategy.stats.snapshot() if self.retry_strategy else {}
+        )
 
     # add from day 2: HTML Parsing and Data Extraction
     async def fetch_and_parse(self, url: str) -> dict:
@@ -395,21 +281,21 @@ class AsyncCrawler:
         )
 
         # Initialize robots parser if respect_robots is enabled (day 4)
-        if respect_robots and self._robots_parser is None:
-            self._robots_parser = RobotsParser()
-            self._respect_robots = True
+        if respect_robots and self.politeness.robots_parser is None:
+            self.politeness.robots_parser = RobotsParser()
+            self.politeness.respect_robots = True
 
-        # Track last request time per domain for crawl-delay enforcement (day 4)
-        last_request_time: dict[str, float] = {}
-        # Per-domain locks for local last_request_time in crawl()
-        crawl_domain_locks: dict[str, asyncio.Lock] = {}
-        crawl_domain_locks_lock = asyncio.Lock()
+        # # Track last request time per domain for crawl-delay enforcement (day 4)
+        # last_request_time: dict[str, float] = {}
+        # # Per-domain locks for local last_request_time in crawl()
+        # crawl_domain_locks: dict[str, asyncio.Lock] = {}
+        # crawl_domain_locks_lock = asyncio.Lock()
 
-        async def _get_crawl_domain_lock(domain: str) -> asyncio.Lock:
-            async with crawl_domain_locks_lock:
-                if domain not in crawl_domain_locks:
-                    crawl_domain_locks[domain] = asyncio.Lock()
-                return crawl_domain_locks[domain]
+        # async def _get_crawl_domain_lock(domain: str) -> asyncio.Lock:
+        #     async with crawl_domain_locks_lock:
+        #         if domain not in crawl_domain_locks:
+        #             crawl_domain_locks[domain] = asyncio.Lock()
+        #         return crawl_domain_locks[domain]
 
         async def _release_reserved_slot() -> None:
             """Return a reserved max_pages slot and wake waiting workers."""
@@ -456,34 +342,23 @@ class AsyncCrawler:
                         await _release_reserved_slot()
                         continue
                     # Check robots.txt before crawling (day 4)
-                    if self._respect_robots and self._robots_parser is not None:
+                    if (
+                        self.politeness.respect_robots
+                        and self.politeness.robots_parser is not None
+                    ):
+
                         try:
                             base_url = f"{urlparse(url).scheme}://{domain}"
-                            await self._robots_parser.fetch_robots(base_url)
-                            if not self._robots_parser.can_fetch(url, self.user_agent):
-                                crawler_logger.warning(
-                                    f"Blocked by robots.txt: {url}"
-                                )
-                                self.failed_urls[url] = "Blocked by robots.txt"
-                                self._robots_blocked_count += 1
-                                queue.mark_failed(url, "Blocked by robots.txt")
-                                # No result will be produced: give the slot back
-                                await _release_reserved_slot()
-                                continue
-                            # Apply crawl-delay from robots.txt
-                            crawl_delay = (
-                                self._robots_parser
-                                .get_crawl_delay_for_domain(domain)
+                            user_agent = await self.politeness.get_user_agent()
+                            await self.politeness.check_robots_and_apply_crawl_delay(
+                                url, user_agent, domain, base_url
                             )
-                            if crawl_delay and crawl_delay > 0:
-                                domain_lock = await _get_crawl_domain_lock(domain)
-                                async with domain_lock:
-                                    now = time.monotonic()
-                                    last_time = last_request_time.get(domain, 0)
-                                    elapsed = now - last_time
-                                    if elapsed < crawl_delay:
-                                        await asyncio.sleep(crawl_delay - elapsed)
-                                    last_request_time[domain] = time.monotonic()
+                        except PermissionError:
+                            self.failed_urls[url] = "Blocked by robots.txt"
+                            queue.mark_failed(url, "Blocked by robots.txt")
+                            # No result will be produced: give the slot back
+                            await _release_reserved_slot()
+                            continue
                         except Exception as exc:
                             # If robots.txt cannot be fetched, allow crawling
                             crawler_logger.warning(
