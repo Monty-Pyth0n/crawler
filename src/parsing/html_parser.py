@@ -58,15 +58,15 @@ class HTMLParser:
 
             description_tag = soup.find("meta", attrs={"name": "description"})
             description = (
-                str(description_tag.get("content", ""))  # type: ignore[union-attr]
-                if description_tag
+                str(description_tag.get("content", ""))
+                if isinstance(description_tag, Tag)
                 else ""
             )
 
             keywords_tag = soup.find("meta", attrs={"name": "keywords"})
             keywords = (
-                str(keywords_tag.get("content", ""))  # type: ignore[union-attr]
-                if keywords_tag
+                str(keywords_tag.get("content", ""))
+                if isinstance(keywords_tag, Tag)
                 else ""
             )
 
