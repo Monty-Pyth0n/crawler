@@ -3,7 +3,7 @@ import json
 from src.crawler import AsyncCrawler
 
 
-async def demo_day2():
+async def demo_day2() -> None:
     """Day 2: HTML Parsing and Data Extraction Demo"""
     urls = [
         "https://example.com",

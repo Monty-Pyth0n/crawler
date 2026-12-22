@@ -1,6 +1,7 @@
 import asyncio
 import random
 import time
+from typing import Any
 
 from ..logger import crawler_logger
 from .rate_limiter import RateLimiter
@@ -241,7 +242,7 @@ class PolitenessManager:
     # Monitoring stats
     # ------------------------------------------------------------------
 
-    def get_monitoring_stats(self) -> dict:
+    def get_monitoring_stats(self) -> dict[str, Any]:
         """Return rate monitoring statistics.
 
         Computes:

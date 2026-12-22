@@ -1,6 +1,7 @@
 import asyncio
 import inspect
 import ssl
+from typing import Any
 from urllib.parse import urlparse
 
 from .engine.crawl_engine import CrawlEngine
@@ -53,7 +54,7 @@ class AsyncCrawler:
         # State management (day 3)
         self.visited_urls: set[str] = set()
         self.failed_urls: dict[str, str] = {}
-        self.processed_urls: dict[str, dict] = {}
+        self.processed_urls: dict[str, dict[str, Any]] = {}
         # Politeness manager (day 4)
         self.politeness = PolitenessManager(
             user_agent=user_agent,
@@ -160,7 +161,7 @@ class AsyncCrawler:
 
 
     # add from day 2: HTML Parsing and Data Extraction
-    async def fetch_and_parse(self, url: str) -> dict:
+    async def fetch_and_parse(self, url: str) -> dict[str, Any]:
         """Fetch a URL and parse its HTML content, returning structured data."""
         html = await self.fetch_url(url)
         parsed = await self._parser.parse_html(html, url)
@@ -183,7 +184,7 @@ class AsyncCrawler:
         exclude_patterns: list[str] | None = None,
         include_patterns: list[str] | None = None,
         respect_robots: bool = False,
-    ) -> list[dict]:
+    ) -> list[dict[str, Any]]:
         """Crawl the web starting from the given URLs.
                 Return: a list of parsed results
         """
@@ -200,7 +201,7 @@ class AsyncCrawler:
         )
 
     # add from day 4: Rate Limiting and Politeness Rules
-    def get_monitoring_stats(self) -> dict:
+    def get_monitoring_stats(self) -> dict[str, Any]:
         """Return rate monitoring statistics."""
         return self.politeness.get_monitoring_stats() | (
             self.retry_strategy.stats.snapshot() if self.retry_strategy else {}

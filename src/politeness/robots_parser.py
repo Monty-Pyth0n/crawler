@@ -1,5 +1,6 @@
 import asyncio
 import re
+from typing import Any
 from urllib.parse import urlparse
 
 import aiohttp
@@ -25,7 +26,7 @@ class RobotsParser:
     def __init__(self, user_agent: str = "*", request_timeout: int = 10) -> None:
         self.user_agent = user_agent
         self.request_timeout = request_timeout
-        self._cache: dict[str, dict] = {}
+        self._cache: dict[str, dict[str, Any]] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         self._session: aiohttp.ClientSession | None = None
 
@@ -48,7 +49,7 @@ class RobotsParser:
         parsed = urlparse(base_url)
         return f"{parsed.scheme}://{parsed.netloc}/robots.txt"
 
-    def _parse_robots_txt(self, content: str) -> dict:
+    def _parse_robots_txt(self, content: str) -> dict[str, Any]:
         """Parse robots.txt content into rules and crawl delay."""
         rules: list[tuple[str, str, bool]] = []  # (user_agent, path, allow)
         crawl_delay: float | None = None
@@ -112,7 +113,7 @@ class RobotsParser:
         matched.sort(key=lambda x: x[0], reverse=True)
         return matched[0][1]
 
-    async def fetch_robots(self, base_url: str) -> dict:
+    async def fetch_robots(self, base_url: str) -> dict[str, Any]:
         """Fetch and parse robots.txt for the given base URL.
 
         Returns the parsed rules dict and caches it per domain.
@@ -131,7 +132,7 @@ class RobotsParser:
                 async with session.get(robots_url) as response:
                     if response.status == 404:
                         # No robots.txt — allow everything
-                        result = {"rules": [], "crawl_delay": None}
+                        result: dict[str, Any] = {"rules": [], "crawl_delay": None}
                     elif response.status >= 400:
                         raise HttpError(
                             f"HTTP error for {robots_url}: {response.status}"

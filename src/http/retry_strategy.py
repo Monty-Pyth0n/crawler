@@ -108,12 +108,12 @@ class RetryStrategy:
     def _max_retries_for(self, exc: BaseException) -> int:
         """Return the effective max_retries for ``exc``."""
         cfg = self._config_for(exc)
-        return cfg.get("max_retries", self.max_retries)
+        return int(cfg.get("max_retries", self.max_retries))
 
     def _backoff_factor_for(self, exc: BaseException) -> float:
         """Return the effective backoff_factor for ``exc``."""
         cfg = self._config_for(exc)
-        return cfg.get("backoff_factor", self.backoff_factor)
+        return float(cfg.get("backoff_factor", self.backoff_factor))
 
     def _backoff_delay(self, attempt: int, exc: BaseException) -> float:
         """Return the delay in seconds before retry number ``attempt``."""

@@ -69,7 +69,7 @@ class CrawlerQueue:
     def mark_failed(self, url: str, error: str) -> None:
         self._failed[url] = error
 
-    def get_stats(self) -> dict:
+    def get_stats(self) -> dict[str, int]:
         return {
             "queued": len(self._heap),
             "processed": len(self._processed),

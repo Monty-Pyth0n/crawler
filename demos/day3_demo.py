@@ -4,7 +4,7 @@ from pathlib import Path
 from src.crawler import AsyncCrawler
 
 
-async def demo_day3():
+async def demo_day3() -> None:
     print("===============================")
     print("Managing Concurrency and Queues")
     print("===============================\n")

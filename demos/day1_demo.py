@@ -6,10 +6,12 @@ from src.crawler import AsyncCrawler
 from src.logger import crawler_logger
 
 
-def measure_download(func) -> Any:
+def measure_download(func: Any) -> Any:
     """Decorator to measure execution time and counts successful downloads."""
     @wraps(func)
-    async def wrapper(crawler, urls, *args, **kwargs):
+    async def wrapper(crawler: AsyncCrawler, urls: list[str],
+                      *args: Any, **kwargs: Any
+    ) -> float:
         start = time.perf_counter()
         results = await func(crawler, urls, *args, **kwargs)
         elapsed = time.perf_counter() - start
@@ -53,7 +55,7 @@ async def download_parallel(crawler: AsyncCrawler, urls: list[str]
     return results
 
 
-async def demo_day1():
+async def demo_day1() -> None:
     """Day 1: Basic Asynchronous HTTP Client Demo"""
     print("===============================")
     print("Basic Asynchronous HTTP Client")

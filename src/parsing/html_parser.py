@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from typing import Any
 from urllib.parse import urljoin, urlparse
 
 from bs4 import BeautifulSoup
@@ -12,7 +13,7 @@ parser_logger = logging.getLogger("html_parser")
 # ======================================
 
 class HTMLParser:
-    async def parse_html(self, html: str, url: str) -> dict:
+    async def parse_html(self, html: str, url: str) -> dict[str, Any]:
         loop = asyncio.get_running_loop()
         try:
             soup = await loop.run_in_executor(None, BeautifulSoup, html, "html.parser")

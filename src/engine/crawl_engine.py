@@ -1,6 +1,6 @@
 import asyncio
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
 if TYPE_CHECKING:
@@ -39,7 +39,7 @@ class CrawlEngine:
         exclude_patterns: list[str] | None = None,
         include_patterns: list[str] | None = None,
         respect_robots: bool = False,
-    ) -> list[dict]:
+    ) -> list[dict[str, Any]]:
         """Run the crawl loop and return collected results."""
         if max_pages <= 0:
             # No result slot can ever be reserved (day 5)
@@ -52,7 +52,7 @@ class CrawlEngine:
         for url in start_urls:
             queue.add_url(url, priority=0, depth=0)
 
-        results: list[dict] = []
+        results: list[dict[str, Any]] = []
         start_domain = urlparse(start_urls[0]).netloc if start_urls else ""
         start_time = time.time()
         processed = 0

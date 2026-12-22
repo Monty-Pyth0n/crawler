@@ -5,7 +5,7 @@ from pathlib import Path
 from src.crawler import AsyncCrawler
 
 
-async def demo_day4():
+async def demo_day4() -> None:
     """Day 4: Rate Limiting and Politeness Rules Demo"""
     print("===============================")
     print("Rate Limiting and Politeness Rules")

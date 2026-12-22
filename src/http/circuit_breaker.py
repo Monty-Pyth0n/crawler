@@ -97,11 +97,11 @@ class CircuitBreaker:
             }
         return self._state[domain]
 
-    def _error_rate(self, st: dict[str, Any]) -> float:
+    def _error_rate(self, st: dict[str, float]) -> float:
         total = st["successes"] + st["failures"]
         if total == 0:
             return 0.0
-        return st["failures"] / total
+        return float(st["failures"]) / total
 
     def _should_open(self, st: dict[str, Any]) -> bool:
         """Decide whether the circuit should open based on the error rate."""
@@ -123,7 +123,7 @@ class CircuitBreaker:
                 return True
             return False
         # HALF_OPEN: allow only a limited number of trial calls.
-        return st["half_open_calls"] < self.half_open_max_calls
+        return bool(st["half_open_calls"] < self.half_open_max_calls)
 
     # ------------------------------------------------------------------
     # Public API
@@ -141,7 +141,7 @@ class CircuitBreaker:
             st["state"] = CircuitState.HALF_OPEN
             st["state_since"] = now
             st["half_open_calls"] = 0
-        return st["state"]
+        return CircuitState(st["state"])
 
     def record_success(self, domain: str) -> None:
         """Record a successful request for ``domain``.

@@ -8,7 +8,7 @@ from src.http.retry_strategy import RetryStrategy
 from src.logger import crawler_logger
 
 
-async def demo_day5():
+async def demo_day5() -> None:
     """Day 5: Error Handling and Automatic Retries Demo"""
     print("\n===============================")
     print("Error Handling and Automatic Retries")
