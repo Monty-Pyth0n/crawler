@@ -1,6 +1,7 @@
 import asyncio
 import ssl
-from typing import Any, TypeVar
+from collections.abc import Callable
+from typing import Any
 
 import aiohttp
 
@@ -18,8 +19,6 @@ from .retry_strategy import RetryStrategy
 # ======================================
 # Day 5: Error Handling and Automatic Retries
 # ======================================
-
-T = TypeVar("T")
 
 # HTTP status codes that are transient (retryable)
 _TRANSIENT_STATUS_CODES = frozenset({429, 500, 503})
@@ -75,7 +74,7 @@ class HttpClient:
         return self._session
 
     @staticmethod
-    def _classify_response(status: int, url: str) -> type[CrawlerError]:
+    def _classify_response(status: int) -> type[CrawlerError]:
         """Map an HTTP status code to the appropriate exception class."""
         if status in _TRANSIENT_STATUS_CODES:
             return TransientError
@@ -102,7 +101,7 @@ class HttpClient:
         try:
             async with session.request(method, url, **kwargs) as response:
                 if response.status >= 400:
-                    exc_class = self._classify_response(response.status, url)
+                    exc_class = self._classify_response(response.status)
                     body = await response.text()
                     raise exc_class(
                         f"HTTP {response.status} for {url}: {body}"
@@ -139,45 +138,13 @@ class HttpClient:
         Raises:
             CrawlerError: On HTTP error, timeout, or network failure.
         """
-        if self.retry_strategy is not None:
-            attempt = 0
 
-            async def _request_with_timeout_increase() -> str:
-                nonlocal attempt
-                call_kwargs = dict(kwargs)
-                if attempt > 0:
-                    # Increase timeout on each retry to allow slow responses
-                    # more time to complete on subsequent attempts.
-                    base_connect = (
-                        self._timeout.connect
-                        if self._timeout.connect is not None
-                        else 10
-                    )
-                    base_sock_read = (
-                        self._timeout.sock_read
-                        if self._timeout.sock_read is not None
-                        else 10
-                    )
-                    base_total = (
-                        self._timeout.total
-                        if self._timeout.total is not None
-                        else 30
-                    )
-                    call_kwargs["timeout"] = aiohttp.ClientTimeout(
-                        connect=base_connect + (attempt * 10),
-                        sock_read=base_sock_read + (attempt * 10),
-                        total=base_total + (attempt * 30),
-                    )
-                attempt += 1
-                return await self._request_once(method, url, **call_kwargs)
+        async def _single_request(**inner_kwargs: Any) -> str:
+            merged = dict(kwargs)
+            merged.update(inner_kwargs)
+            return await self._request_once(method, url, **merged)
 
-            try:
-                return await self.retry_strategy.execute_with_retry(
-                    _request_with_timeout_increase
-                )
-            except (TransientError, PermanentError, HttpError):
-                raise
-        return await self._request_once(method, url, **kwargs)
+        return await self.execute_with_retry(_single_request)
 
     async def get(self, url: str, **kwargs: Any) -> str:
         """Perform a GET request.
