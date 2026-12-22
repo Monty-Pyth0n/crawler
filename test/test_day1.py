@@ -24,7 +24,7 @@ async def test_fetch_url_valid(default_crawler):
     """Test downloading a valid URL."""
     response = _MockResponse(text="<html>Hello World</html>")
     session = _MockSession(response)
-    with patch.object(default_crawler, "_get_session", return_value=session):
+    with patch.object(default_crawler.http_client, "get_session", return_value=session):
         result = await default_crawler.fetch_url("https://example.com")
         assert result == "<html>Hello World</html>"
 
@@ -39,7 +39,7 @@ async def test_fetch_url_nonexistent(default_crawler):
         )
     )
     session = _MockSession(response)
-    with patch.object(default_crawler, "_get_session", return_value=session):
+    with patch.object(default_crawler.http_client, "get_session", return_value=session):
         with pytest.raises(HttpError):
             await default_crawler.fetch_url("https://example.com/nonexistent")
 
@@ -48,7 +48,7 @@ async def test_fetch_url_timeout(default_crawler):
     """Test handling a request timeout."""
     session = _MockSession(None)
     session.get = lambda url, **kwargs: _MockGetTimeout()
-    with patch.object(default_crawler, "_get_session", return_value=session):
+    with patch.object(default_crawler.http_client, "get_session", return_value=session):
         with pytest.raises(CrawlerTimeoutError):
             await default_crawler.fetch_url("https://example.com/slow")
 

@@ -357,7 +357,7 @@ async def test_async_crawler_circuit_breaker_blocks_domain(crawler_factory):
         )
     )
     session = _MockSession(response)
-    with patch.object(crawler, "_get_session", return_value=session):
+    with patch.object(crawler.http_client, "get_session", return_value=session):
         # First failing request opens the circuit
         # (1 failure / 1 total = 1.0 >= 1.0)
         with pytest.raises(TransientError):

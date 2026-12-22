@@ -20,7 +20,7 @@ async def test_user_agent_header_sent(crawler_factory):
 
     response = _MockResponse(text="<html>ok</html>")
     session = _MockSessionWithHeaders(response)
-    with patch.object(crawler, "_get_session", return_value=session):
+    with patch.object(crawler.http_client, "get_session", return_value=session):
         await crawler.fetch_url("https://example.com")
 
     assert session.captured == ["MyBot/1.0"]
@@ -35,7 +35,7 @@ async def test_user_agent_rotation(crawler_factory):
     )
     response = _MockResponse(text="<html>ok</html>")
     session = _MockSessionWithHeaders(response)
-    with patch.object(crawler, "_get_session", return_value=session):
+    with patch.object(crawler.http_client, "get_session", return_value=session):
         await crawler.fetch_url("https://example.com/a")
         await crawler.fetch_url("https://example.com/b")
         await crawler.fetch_url("https://example.com/c")
@@ -51,7 +51,7 @@ async def test_user_agent_rotation_wraps_around(crawler_factory):
     )
     response = _MockResponse(text="<html>ok</html>")
     session = _MockSessionWithHeaders(response)
-    with patch.object(crawler, "_get_session", return_value=session):
+    with patch.object(crawler.http_client, "get_session", return_value=session):
         await crawler.fetch_url("https://example.com/a")
         await crawler.fetch_url("https://example.com/b")
         await crawler.fetch_url("https://example.com/c")
@@ -76,7 +76,7 @@ async def test_robots_respects_specific_user_agent(crawler_factory):
     crawler._respect_robots = True
     response = _MockResponse(text="<html>ok</html>")
     session = _MockSession(response)
-    with patch.object(crawler, "_get_session", return_value=session):
+    with patch.object(crawler.http_client, "get_session", return_value=session):
         await crawler.fetch_url("https://example.com/page")
     mock_robots.can_fetch.assert_called_with(
         "https://example.com/page", "MyBot/1.0"
@@ -145,7 +145,7 @@ async def test_min_delay_respected(crawler_factory):
 
     response = _MockResponse(text="<html>ok</html>")
     session = _MockSession(response)
-    with patch.object(crawler, "_get_session", return_value=session):
+    with patch.object(crawler.http_client, "get_session", return_value=session):
         start = time.monotonic()
         await crawler.fetch_url("https://example.com/a")
         await crawler.fetch_url("https://example.com/b")
