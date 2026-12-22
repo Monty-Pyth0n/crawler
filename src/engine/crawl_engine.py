@@ -90,27 +90,32 @@ class CrawlEngine:
                 or processed + reserved < max_pages
             )
 
+        def _log_progress() -> None:
+            display_progress(
+                processed=processed,
+                queue_size=queue.get_stats()["queued"],
+                error_count=len(self._crawler.failed_urls),
+                start_time=start_time,
+            )
+
         async def worker() -> None:
             nonlocal processed, reserved
             while True:
                 url = await queue.get_next()
                 if url is None:
                     break
-                # Fast path: stop when the limit is reached or crawl ends
                 if max_pages_reached.is_set() or crawl_stopping.is_set():
                     queue.task_done()
                     continue
-                # Atomically reserve one of the remaining max_pages slots
-                # BEFORE processing the URL (day 5)
+
+                # Reserve a slot before processing the URL (day 5)
                 async with slot_condition:
                     await slot_condition.wait_for(_slot_available)
-                    if (
-                        crawl_stopping.is_set()
-                        or max_pages_reached.is_set()
-                    ):
+                    if crawl_stopping.is_set() or max_pages_reached.is_set():
                         queue.task_done()
                         continue
                     reserved += 1
+
                 depth = queue.get_url_depth(url)
                 domain = urlparse(url).netloc
                 await semaphore_manager.acquire(domain)
@@ -119,6 +124,7 @@ class CrawlEngine:
                         # No result will be produced: give the slot back
                         await _release_reserved_slot()
                         continue
+
                     self._crawler.visited_urls.add(url)
                     try:
                         parsed = await self._crawler.fetch_and_parse(url)
@@ -128,19 +134,13 @@ class CrawlEngine:
                             processed += 1
                             # The reserved slot became a collected result
                             reserved -= 1
-                            # Check if max_pages limit is reached
                             if processed >= max_pages:
                                 max_pages_reached.set()
                                 # Wake workers waiting for a slot:
                                 # the limit is now full
                                 slot_condition.notify_all()
-                            # Display progress in real time
-                            display_progress(
-                                processed=processed,
-                                queue_size=queue.get_stats()["queued"],
-                                error_count=len(self._crawler.failed_urls),
-                                start_time=start_time,
-                            )
+                        _log_progress()
+
                         if depth < max_depth and not max_pages_reached.is_set():
                             for link in parsed["links"]:
                                 if (
@@ -165,12 +165,7 @@ class CrawlEngine:
                         # The failed URL produced no result: give its
                         # reserved slot back so another URL can be crawled
                         await _release_reserved_slot()
-                        display_progress(
-                            processed=processed,
-                            queue_size=queue.get_stats()["queued"],
-                            error_count=len(self._crawler.failed_urls),
-                            start_time=start_time,
-                        )
+                        _log_progress()
                 finally:
                     semaphore_manager.release(domain)
                     queue.task_done()
