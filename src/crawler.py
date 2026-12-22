@@ -17,12 +17,17 @@ from .exceptions import (
     TransientError,
 )
 from .http.circuit_breaker import CircuitBreaker
+from .http.http_client import HttpClient
 from .http.retry_strategy import RetryStrategy
 from .logger import crawler_logger
 from .parsing.html_parser import HTMLParser
 from .politeness.rate_limiter import RateLimiter
 from .politeness.robots_parser import RobotsParser
-from .utilis import display_progress, display_summary
+from .utilis import (
+    display_progress,
+    display_summary,
+    url_allowed,
+)
 
 # ======================================
 # Day 1: Basic Asynchronous HTTP Client
@@ -44,16 +49,20 @@ class AsyncCrawler:
         circuit_breaker: CircuitBreaker | None = None,
     ):
         self.max_concurrent = max_concurrent
-        self._session: aiohttp.ClientSession | None = None
         self._semaphore = asyncio.Semaphore(max_concurrent)
         self._timeout = aiohttp.ClientTimeout(
             connect=10,
             sock_read=10,
             total=30,
         )
-        self._ssl_context = ssl.create_default_context()
-        self._ssl_context.check_hostname = False
-        self._ssl_context.verify_mode = ssl.CERT_NONE
+        _ssl_context = ssl.create_default_context()
+        _ssl_context.check_hostname = False
+        _ssl_context.verify_mode = ssl.CERT_NONE
+        self.http_client = HttpClient(
+            timeout=self._timeout,
+            ssl_context=_ssl_context,
+            connector_limit=self.max_concurrent,
+        )
         self._parser = HTMLParser()
         # State management (day 3)
         self.visited_urls: set[str] = set()
@@ -103,18 +112,6 @@ class AsyncCrawler:
         self.retry_strategy: RetryStrategy | None = retry_strategy
         # Circuit breaker (day 5)
         self.circuit_breaker: CircuitBreaker | None = circuit_breaker
-
-    async def _get_session(self) -> aiohttp.ClientSession:
-        if self._session is None or self._session.closed:
-            connector = aiohttp.TCPConnector(
-                limit=self.max_concurrent,
-                ssl=self._ssl_context,
-            )
-            self._session = aiohttp.ClientSession(
-                timeout=self._timeout,
-                connector=connector,
-            )
-        return self._session
 
     #add from day 4: Rate Limiting and Politeness Rules
     async def _get_user_agent(self) -> str:
@@ -223,7 +220,7 @@ class AsyncCrawler:
                         self._delay_samples = self._delay_samples[-self._max_samples:]
                 self._last_request_time[domain] = now
 
-            session = await self._get_session()
+            session = await self.http_client.get_session()
             crawler_logger.info(f"Starting download: {url} (User-Agent: {user_agent})")
 
             async def _fetch_once(url: str, **kwargs) -> str:
@@ -346,8 +343,7 @@ class AsyncCrawler:
         }
 
     async def close(self) -> None:
-        if self._session is not None and not self._session.closed:
-            await self._session.close()
+        await self.http_client.close()
 
     # add from day 4
     def get_monitoring_stats(self) -> dict:
@@ -550,7 +546,7 @@ class AsyncCrawler:
                             for link in parsed["links"]:
                                 if (
                                     link not in self.visited_urls
-                                    and self._url_allowed(
+                                    and url_allowed(
                                         link,
                                         start_domain,
                                         same_domain_only,
@@ -607,25 +603,3 @@ class AsyncCrawler:
         )
         return results
 
-    # add from day 3
-    def _url_allowed(
-        self,
-        url: str,
-        start_domain: str,
-        same_domain_only: bool,
-        exclude_patterns: list[str] | None,
-        include_patterns: list[str] | None,
-    ) -> bool:
-        if same_domain_only:
-            domain = urlparse(url).netloc
-            if domain != start_domain:
-                return False
-        if exclude_patterns:
-            for pattern in exclude_patterns:
-                if pattern in url:
-                    return False
-        if include_patterns:
-            matched = any(pattern in url for pattern in include_patterns)
-            if not matched:
-                return False
-        return True

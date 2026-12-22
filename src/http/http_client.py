@@ -1,4 +1,5 @@
 import asyncio
+import ssl
 from typing import Any, TypeVar
 
 import aiohttp
@@ -46,6 +47,8 @@ class HttpClient:
         session: aiohttp.ClientSession | None = None,
         retry_strategy: RetryStrategy | None = None,
         timeout: aiohttp.ClientTimeout | None = None,
+        ssl_context: ssl.SSLContext | None = None,
+        connector_limit: int = 100,
     ) -> None:
         self._session: aiohttp.ClientSession | None = session
         self._owns_session = session is None
@@ -55,11 +58,16 @@ class HttpClient:
             sock_read=10,
             total=30,
         )
+        self._ssl_context = ssl_context
+        self._connector_limit = connector_limit
 
-    async def _get_session(self) -> aiohttp.ClientSession:
+    async def get_session(self) -> aiohttp.ClientSession:
         """Return the session, creating one if necessary."""
         if self._session is None or self._session.closed:
-            connector = aiohttp.TCPConnector(limit=100)
+            connector = aiohttp.TCPConnector(
+                limit=self._connector_limit,
+                ssl=self._ssl_context,
+            )
             self._session = aiohttp.ClientSession(
                 timeout=self._timeout,
                 connector=connector,
@@ -90,7 +98,7 @@ class HttpClient:
             CrawlerTimeoutError: on timeout.
             NetworkError: on network-level failure.
         """
-        session = await self._get_session()
+        session = await self.get_session()
         try:
             async with session.request(method, url, **kwargs) as response:
                 if response.status >= 400:
