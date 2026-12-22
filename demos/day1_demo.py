@@ -1,9 +1,26 @@
 import time
+from functools import wraps
+from typing import Any
 
 from src.crawler import AsyncCrawler
 from src.logger import crawler_logger
 
 
+def measure_download(func) -> Any:
+    """Decorator to measure execution time and counts successful downloads."""
+    @wraps(func)
+    async def wrapper(crawler, urls, *args, **kwargs):
+        start = time.perf_counter()
+        results = await func(crawler, urls, *args, **kwargs)
+        elapsed = time.perf_counter() - start
+        success = sum(1 for _, text in results if text is not None)
+        print(f"\nDownload time: {elapsed:.2f} sec")
+        print(f"Downloaded successfully: {success} out of {len(urls)}")
+        return elapsed
+    return wrapper
+
+
+@measure_download
 async def download_sequential(crawler: AsyncCrawler, urls: list[str]
     ) -> list[tuple[str, str | None]]:
     """Downloading URLs sequentially."""
@@ -19,6 +36,7 @@ async def download_sequential(crawler: AsyncCrawler, urls: list[str]
     return results
 
 
+@measure_download
 async def download_parallel(crawler: AsyncCrawler, urls: list[str]
     ) -> list[tuple[str, str | None]]:
     """Parallel URL downloads."""
@@ -40,7 +58,6 @@ async def demo_day1():
     print("===============================")
     print("Basic Asynchronous HTTP Client")
     print("===============================")
-
     urls = [
         "https://example.com",
         "https://example.org",
@@ -54,18 +71,11 @@ async def demo_day1():
         "https://nonexistent.invalid.domain",
         "https://example.com",
     ]
-
     crawler = AsyncCrawler(max_concurrent=5)
-
     try:
         # Downloading URLs sequentially
         print("\n--- Downloading URLs sequentially ---\n")
-        start_seq = time.perf_counter()
-        seq_results = await download_sequential(crawler, urls)
-        seq_time = time.perf_counter() - start_seq
-        seq_success = sum(1 for _, text in seq_results if text is not None)
-        print(f"\nSequential download time: {seq_time:.2f} sec")
-        print(f"Downloaded successfully: {seq_success} out of {len(urls)}")
+        seq_time = await download_sequential(crawler, urls)
 
         # Close the current session and create a new one for parallel downloads
         await crawler.close()
@@ -73,12 +83,7 @@ async def demo_day1():
 
         # Parallel URL downloads
         print("\n--- Parallel URL downloads ---\n")
-        start_par = time.perf_counter()
-        par_results = await download_parallel(crawler, urls)
-        par_time = time.perf_counter() - start_par
-        par_success = sum(1 for _, text in par_results if text is not None)
-        print(f"\nParallel download time: {par_time:.2f} sec")
-        print(f"Downloaded successfully: {par_success} out of {len(urls)}")
+        par_time = await download_parallel(crawler, urls)
 
         # Comparison
         print("\n--- COMPARISON ---\n")

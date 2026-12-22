@@ -84,5 +84,6 @@ async def demo_day5():
         with open(report_path, "w", encoding="utf-8") as f:
             json.dump(report, f, ensure_ascii=False, indent=2)
         print(f"\n  Error report saved to: {report_path.resolve()}")
+
     finally:
         await crawler.close()
