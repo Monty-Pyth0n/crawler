@@ -1,6 +1,5 @@
 import asyncio
 import ssl
-from collections.abc import Callable
 from typing import Any
 
 import aiohttp
@@ -65,7 +64,7 @@ class HttpClient:
         if self._session is None or self._session.closed:
             connector = aiohttp.TCPConnector(
                 limit=self._connector_limit,
-                ssl=self._ssl_context,
+                ssl=self._ssl_context if self._ssl_context is not None else False,
             )
             self._session = aiohttp.ClientSession(
                 timeout=self._timeout,
@@ -139,12 +138,35 @@ class HttpClient:
             CrawlerError: On HTTP error, timeout, or network failure.
         """
 
+        attempt = 0
+        base_connect = (
+            self._timeout.connect if self._timeout.connect is not None else 10
+        )
+        base_sock_read = (
+            self._timeout.sock_read if self._timeout.sock_read is not None else 10
+        )
+        base_total = (
+            self._timeout.total if self._timeout.total is not None else 30
+        )
+
         async def _single_request(**inner_kwargs: Any) -> str:
+            nonlocal attempt
             merged = dict(kwargs)
             merged.update(inner_kwargs)
+            if attempt > 0:
+                # Increase timeout on each retry to allow slow responses
+                # more time to complete on subsequent attempts.
+                merged["timeout"] = aiohttp.ClientTimeout(
+                    connect=base_connect + (attempt * 10),
+                    sock_read=base_sock_read + (attempt * 10),
+                    total=base_total + (attempt * 30),
+                )
+            attempt += 1
             return await self._request_once(method, url, **merged)
 
-        return await self.execute_with_retry(_single_request)
+        if self.retry_strategy is None:
+            return await _single_request()
+        return await self.retry_strategy.execute_with_retry(_single_request)
 
     async def get(self, url: str, **kwargs: Any) -> str:
         """Perform a GET request.
