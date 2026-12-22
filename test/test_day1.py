@@ -34,6 +34,7 @@ async def test_fetch_url_nonexistent(default_crawler):
     from aiohttp import ClientResponseError
 
     response = _MockResponse(
+        status=404,
         raise_for_status_side_effect=ClientResponseError(
             request_info=MagicMock(), history=(), status=404
         )
@@ -47,7 +48,7 @@ async def test_fetch_url_nonexistent(default_crawler):
 async def test_fetch_url_timeout(default_crawler):
     """Test handling a request timeout."""
     session = _MockSession(None)
-    session.get = lambda url, **kwargs: _MockGetTimeout()
+    session.request = lambda method, url, **kwargs: _MockGetTimeout()
     with patch.object(default_crawler.http_client, "get_session", return_value=session):
         with pytest.raises(CrawlerTimeoutError):
             await default_crawler.fetch_url("https://example.com/slow")

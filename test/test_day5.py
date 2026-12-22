@@ -352,6 +352,7 @@ async def test_async_crawler_circuit_breaker_blocks_domain(crawler_factory):
     crawler = await crawler_factory(max_concurrent=5, circuit_breaker=cb)
 
     response = _MockResponse(
+        status=503,
         raise_for_status_side_effect=ClientResponseError(
             request_info=MagicMock(), history=(), status=503
         )
