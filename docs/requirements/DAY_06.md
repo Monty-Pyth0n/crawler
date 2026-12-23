@@ -1,8 +1,8 @@
 ---
 Theme: "[[DAY_06 | Data Storage and File Operations]]"
 Day: 6
-Status: Not started
-Last version: v0.
+Status: Done
+Last version: v0.6
 
 ---
 # Data Storage and File Operations
@@ -23,17 +23,17 @@ actions:
 
 | Number | Task                                           | Done |
 | ------ | ---------------------------------------------- | ---- |
-| 1      | Install libraries                              | [ ]  |
-| 2      | Create the `DataStorage` class                 | [ ]  |
-| 3      | Create `JSONStorage`                           | [ ]  |
-| 4      | Create `CSVStorage`                            | [ ]  |
-| 5      | Create `SQLiteStorage` (or PostgreSQL storage) | [ ]  |
-| 6      | Define the data structure                      | [ ]  |
-| 7      | Integrate with `AsyncCrawler`                  | [ ]  |
-| 8      | Handle storage errors                          | [ ]  |
-| 9      | Optimize performance                           | [ ]  |
-| 10     | Demonstration                                  | [ ]  |
-| 11     | Testing                                        | [ ]  |
+| 1      | Install libraries                              | [x]  |
+| 2      | Create the `DataStorage` class                 | [x]  |
+| 3      | Create `JSONStorage`                           | [x]  |
+| 4      | Create `CSVStorage`                            | [x]  |
+| 5      | Create `SQLiteStorage` (or PostgreSQL storage) | [x]  |
+| 6      | Define the data structure                      | [x]  |
+| 7      | Integrate with `AsyncCrawler`                  | [x]  |
+| 8      | Handle storage errors                          | [x]  |
+| 9      | Optimize performance                           | [x]  |
+| 10     | Demonstration                                  | [x]  |
+| 11     | Testing                                        | [x]  |
 
 ## 📋 Requirements
 

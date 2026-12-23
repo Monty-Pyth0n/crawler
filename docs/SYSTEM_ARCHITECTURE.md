@@ -12,7 +12,7 @@ The Asynchronous Web Crawler is a modular Python application designed for high-p
 - `beautifulsoup4` — HTML parsing
 - `pytest` — testing framework
 
-**Project status:** Days 1–5 fully implemented. Day 5 (Error Handling and Automatic Retries) adds `RetryStrategy`, `CircuitBreaker`, `HttpClient` with status-code-aware error classification, extended exception hierarchy (`TransientError`, `PermanentError`, `ParseError`, `CircuitBreakerOpenError`), detailed error logging via `error_logger`, and error statistics tracking. Day 4 includes complete RateLimiter and RobotsParser integration with rate monitoring, user-agent management, configurable delays, and exponential backoff.
+**Project status:** Days 1–6 fully implemented. Day 6 (Data Storage and File Operations) adds `DataStorage` abstract base class, `JSONStorage` (JSONL with buffering), `CSVStorage` (auto-header with buffering), `PostgreSQLStorage` (asyncpg connection pool with batch inserts), and integration with `AsyncCrawler` for automatic saving after each page is processed. Day 5 (Error Handling and Automatic Retries) adds `RetryStrategy`, `CircuitBreaker`, `HttpClient` with status-code-aware error classification, extended exception hierarchy (`TransientError`, `PermanentError`, `ParseError`, `CircuitBreakerOpenError`), detailed error logging via `error_logger`, and error statistics tracking. Day 4 includes complete RateLimiter and RobotsParser integration with rate monitoring, user-agent management, configurable delays, and exponential backoff.
 
 ---
 
@@ -45,13 +45,21 @@ d:/Git/crawler/
 │       ├── politeness_manager.py# PolitenessManager — encapsulates rate limiting, robots.txt, user-agent, delays (Day 4)
 │       ├── rate_limiter.py      # RateLimiter (Day 4)
 │       └── robots_parser.py     # RobotsParser (Day 4)
+│   └── storage/
+│       ├── __init__.py          # Package marker
+│       ├── data_storage.py      # DataStorage abstract base class (Day 6)
+│       ├── models.py            # CrawlResult TypedDict (Day 6)
+│       ├── json_storage.py      # JSONStorage — JSONL async storage with buffering (Day 6)
+│       ├── csv_storage.py       # CSVStorage — async CSV storage with auto-header (Day 6)
+│       └── postgresql_storage.py# PostgreSQLStorage — asyncpg connection pool with batch inserts (Day 6)
 ├── demos/
 │   ├── __init__.py              # Package marker
 │   ├── day1_demo.py             # Day 1 demonstration
 │   ├── day2_demo.py             # Day 2 demonstration
 │   ├── day3_demo.py             # Day 3 demonstration
 │   ├── day4_demo.py             # Day 4 demonstration
-│   └── day5_demo.py             # Day 5 demonstration (error handling, retries, circuit breaker)
+│   ├── day5_demo.py             # Day 5 demonstration (error handling, retries, circuit breaker)
+│   └── day6_demo.py             # Day 6 demonstration (JSON and CSV storage)
 ├── test/
 │   ├── __init__.py              # Empty package marker
 │   ├── conftest.py              # Pytest fixtures (default_crawler, crawler_factory)
@@ -60,18 +68,21 @@ d:/Git/crawler/
 │   ├── test_day2.py             # Tests for Day 2
 │   ├── test_day3.py             # Tests for Day 3
 │   ├── test_day4.py             # Tests for Day 4
-│   └── test_day5.py             # Tests for Day 5 (RetryStrategy, CircuitBreaker, AsyncCrawler integration)
+│   ├── test_day5.py             # Tests for Day 5 (RetryStrategy, CircuitBreaker, AsyncCrawler integration)
+│   └── test_day6.py             # Tests for Day 6 (JSONStorage, CSVStorage, PostgreSQLStorage, integration)
 ├── docs/
 │   ├── requirements/            # Day-by-day requirements (DAY_01–DAY_07, OVERALL_ASSIGNMENT)
 │   ├── AI_CONTEXT.md            # AI agent context and workflow rules
-│   ├── TECHNICAL_DECISIONS.md   # Technical decisions log (Days 1–5)
+│   ├── TECHNICAL_DECISIONS.md   # Technical decisions log (Days 1–6)
 │   └── SYSTEM_ARCHITECTURE.md   # This document
 ├── pyproject.toml               # Ruff, mypy, coverage configuration
-├── requirements.txt             # Project dependencies (pytest, aiohttp, aiofiles, beautifulsoup4)
+├── requirements.txt             # Project dependencies (pytest, aiohttp, aiofiles, beautifulsoup4, asyncpg)
 ├── README.md                    # Minimal project README
 ├── crawl_results.json           # Output file from main.py demonstration
 ├── day4_demo_results.json       # Output file from day 4 demo
 ├── day5_error_report.json       # Error report from day 5 demo
+├── day6_json.jsonl              # Output file from day 6 demo (JSON storage)
+├── day6_csv.csv                 # Output file from day 6 demo (CSV storage)
 └── test_logs.txt                # Test execution logs
 ```
 
@@ -284,14 +295,24 @@ Configures logging with `logging.basicConfig` at INFO level. Provides:
 - `def display_summary(processed, start_time) -> None` — prints final summary (total processed, elapsed time, average speed)
 - `def url_allowed(url, start_domain, same_domain_only, exclude_patterns, include_patterns) -> bool` — checks whether a URL passes domain/pattern filtering
 
+### 3.11 Storage Components
+
+**Files:** [`src/storage/data_storage.py:1`](src/storage/data_storage.py:1), [`src/storage/models.py:1`](src/storage/models.py:1), [`src/storage/json_storage.py:11`](src/storage/json_storage.py:11), [`src/storage/csv_storage.py:12`](src/storage/csv_storage.py:12), [`src/storage/postgresql_storage.py:10`](src/storage/postgresql_storage.py:10)
+
+- `DataStorage` — abstract base class with `async save(data: dict)` and `async close()` methods; defines the interface for all storage backends (Day 6)
+- `CrawlResult` — `TypedDict` with fields: `url`, `title`, `text`, `links`, `metadata`, `crawled_at`, `status_code`, `content_type` (Day 6)
+- `JSONStorage` — asynchronous JSONL storage using `aiofiles`; buffers records in memory and flushes when buffer reaches `flush_size` or on `close()`/`flush()` (Day 6)
+- `CSVStorage` — asynchronous CSV storage with auto-detected headers, `aiofiles` for async I/O, and proper escaping via `csv.DictWriter` (Day 6)
+- `PostgreSQLStorage` — asynchronous PostgreSQL storage using `asyncpg` connection pool; `init_db()` creates table with indexes on `url` and `crawled_at`; batch inserts via `executemany` (Day 6)
+
 ---
 
 ## 4. Component Responsibilities
 
 | Component | Responsibility | Status |
 |-----------|---------------|--------|
-| `AsyncCrawler` | HTTP session management (via HttpClient), URL fetching, politeness integration, crawl orchestration delegation, state tracking, retry strategy & circuit breaker integration | Implemented (Days 1–5) |
-| `CrawlEngine` | Crawl loop execution: worker pool, queue management, depth control, URL filtering, robots.txt checking, max_pages slot reservation | Implemented (Days 3, 5) |
+| `AsyncCrawler` | HTTP session management (via HttpClient), URL fetching, politeness integration, crawl orchestration delegation, state tracking, retry strategy & circuit breaker integration, storage integration | Implemented (Days 1–6) |
+| `CrawlEngine` | Crawl loop execution: worker pool, queue management, depth control, URL filtering, robots.txt checking, max_pages slot reservation, storage save integration | Implemented (Days 3, 5, 6) |
 | `CrawlerQueue` | Priority-based URL queue, depth tracking, duplicate prevention, statistics | Implemented (Day 3) |
 | `SemaphoreManager` | Global and per-domain concurrency control via semaphores | Implemented (Day 3) |
 | `HTMLParser` | HTML parsing, link extraction, text/metadata/images/headings/tables/lists extraction | Implemented (Day 2) |
@@ -304,8 +325,12 @@ Configures logging with `logging.basicConfig` at INFO level. Provides:
 | `CrawlerError` hierarchy | Custom exception types: base, network, timeout, HTTP, transient, permanent, parse, circuit breaker open | Implemented (Days 1, 5) |
 | `logger` | Structured logging: crawler, parser, and error loggers | Implemented (Days 1, 5) |
 | `utilis` | Progress display, summary output, URL filtering | Implemented (Day 3) |
-| `main.py` | Demonstration script running all day demos (Days 1–5) | Implemented (Days 1–5) |
-| `demos/day1_demo.py` through `demos/day5_demo.py` | Per-day demonstration scripts | Implemented (Days 1–5) |
+| `DataStorage` | Abstract base class for asynchronous data storage (JSON, CSV, database) | Implemented (Day 6) |
+| `JSONStorage` | JSONL async storage with buffering and aiofiles | Implemented (Day 6) |
+| `CSVStorage` | Async CSV storage with auto-header and buffering | Implemented (Day 6) |
+| `PostgreSQLStorage` | Async PostgreSQL storage with connection pool and batch inserts | Implemented (Day 6) |
+| `main.py` | Demonstration script running all day demos (Days 1–6) | Implemented (Days 1–6) |
+| `demos/day1_demo.py` through `demos/day6_demo.py` | Per-day demonstration scripts | Implemented (Days 1–6) |
 
 ---
 
@@ -544,32 +569,37 @@ main.py
 | Testing | Implemented | [`test/test_day5.py`](test/test_day5.py) |
 | `CrawlEngine` with slot reservation for `max_pages` | Implemented | [`src/engine/crawl_engine.py:18-235`](src/engine/crawl_engine.py:18-235) |
 
+### Day 6 — Data Storage and File Operations (Status: Implemented)
+
+| Requirement | Status | Evidence |
+|-------------|--------|----------|
+| `DataStorage` abstract base class | Implemented | [`src/storage/data_storage.py:1-28`](src/storage/data_storage.py:1-28) |
+| `CrawlResult` TypedDict data structure | Implemented | [`src/storage/models.py:1-13`](src/storage/models.py:1-13) |
+| `JSONStorage` class (JSONL, aiofiles, buffering) | Implemented | [`src/storage/json_storage.py:11-105`](src/storage/json_storage.py:11-105) |
+| `CSVStorage` class (auto-header, aiofiles, buffering) | Implemented | [`src/storage/csv_storage.py:12-129`](src/storage/csv_storage.py:12-129) |
+| `PostgreSQLStorage` class (asyncpg, connection pool, batch inserts) | Implemented | [`src/storage/postgresql_storage.py:10-182`](src/storage/postgresql_storage.py:10-182) |
+| Storage integration with `AsyncCrawler` | Implemented | [`src/crawler.py:42, 80`](src/crawler.py:42, 80), [`src/crawler.py:154-158`](src/crawler.py:154-158) |
+| Automatic saving after each page processed | Implemented | [`src/engine/crawl_engine.py:148-155`](src/engine/crawl_engine.py:148-155) |
+| Storage error handling (fail-open with logging) | Implemented | [`src/storage/json_storage.py:71-76`](src/storage/json_storage.py:71-76), [`src/storage/csv_storage.py:69-74`](src/storage/csv_storage.py:69-74), [`src/storage/postgresql_storage.py:118-123, 159-167`](src/storage/postgresql_storage.py:118-123, 159-167), [`src/engine/crawl_engine.py:149-155`](src/engine/crawl_engine.py:149-155) |
+| Demonstration script (`demos/day6_demo.py`) | Implemented | [`demos/day6_demo.py`](demos/day6_demo.py) |
+| Testing | Implemented | [`test/test_day6.py`](test/test_day6.py) |
+
 ---
 
 ## 9. Planned Components (Future Days)
 
-Days 6 and 7 requirements are available in [`docs/requirements/DAY_06.md`](docs/requirements/DAY_06.md) and [`docs/requirements/DAY_07.md`](docs/requirements/DAY_07.md) but are not yet implemented. Day 5 (Error Handling and Automatic Retries) is fully implemented.
-
-All Day 5 planned components have been implemented:
-
-| Component | Description | File | Status |
-|-----------|-------------|------|--------|
-| `RetryStrategy` class | Manages retries with exponential backoff; configurable `max_retries`, `backoff_factor`, `retry_on` error types; per-type configuration via `retry_config` | [`src/http/retry_strategy.py`](src/http/retry_strategy.py) | Implemented (Day 5) |
-| Error classification | `TransientError`, `PermanentError`, `NetworkError`, `ParseError` error types; `CrawlerTimeoutError` inherits from `TransientError` | [`src/exceptions.py`](src/exceptions.py) | Implemented (Days 1, 5) |
-| Integration with `AsyncCrawler` | Automatic retries on fetch failure via `HttpClient` + `RetryStrategy`; logging of all attempts via `error_logger` | [`src/crawler.py`](src/crawler.py), [`src/http/http_client.py`](src/http/http_client.py) | Implemented (Day 5) |
-| Circuit breaker (optional) | Tracks error rate per domain; temporarily blocks high-error domains; automatic recovery after timeout | [`src/http/circuit_breaker.py`](src/http/circuit_breaker.py) | Implemented (Day 5) |
-| Detailed error logging | Error type, URL, attempt number, time until next attempt, final result (success/failure) | [`src/http/retry_strategy.py`](src/http/retry_strategy.py), [`src/logger.py`](src/logger.py) | Implemented (Day 5) |
-| Error statistics | Total errors by type, successful retries, average retry time, permanent error URLs | [`src/http/retry_strategy.py:RetryStats`](src/http/retry_strategy.py:17-48) | Implemented (Day 5) |
-| `max_pages` slot reservation | Atomic slot reservation in crawl loop prevents exceeding `max_pages` under concurrent access | [`src/engine/crawl_engine.py`](src/engine/crawl_engine.py) | Implemented (Day 5) |
+Day 7 requirements are available in [`docs/requirements/DAY_07.md`](docs/requirements/DAY_07.md) but are not yet implemented. Days 1–6 are fully implemented.
 
 ---
 
 ## Notes
 
 - This document describes only functionality verified in the source code. No classes, modules, functions, or dependencies have been invented.
-- The `TECHNICAL_DECISIONS.md` file contains a log of technical decisions made during Days 1–5 implementation.
+- The `TECHNICAL_DECISIONS.md` file contains a log of technical decisions made during Days 1–6 implementation.
 - Implementation details belonging to end-user documentation (e.g., how to run the crawler, example usage) are not included.
 - `AsyncCrawler.crawl()` delegates to `CrawlEngine.run()`, which uses an `asyncio.Condition`-based slot reservation system (rather than a simple polling loop) to enforce `max_pages` limits atomically under concurrent worker access.
 - `RobotsParser` maintains its own `aiohttp.ClientSession` separate from `AsyncCrawler`'s `HttpClient` session.
 - `HTMLParser.parse_html()` offloads BeautifulSoup parsing to a thread executor to avoid blocking the asyncio event loop.
 - `HttpClient` lazily creates its `aiohttp.ClientSession` on first use and owns its lifecycle; `AsyncCrawler.close()` closes both the `HttpClient` session and the `RobotsParser` session.
+- `AsyncCrawler.close()` also calls `storage.close()` to flush any buffered storage records.
+- Storage errors are logged via `error_logger` and do not interrupt the crawl (fail-open behavior).

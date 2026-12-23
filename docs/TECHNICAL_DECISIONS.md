@@ -430,4 +430,100 @@ This document records significant technical decisions made during the implementa
 - All decisions listed above are verified against the source code in `src/`.
 - Where the reason for a decision is not documented in code comments, commit messages, or requirements, it is stated as "Reason not documented".
 - This document does not duplicate `docs/SYSTEM_ARCHITECTURE.md`; it focuses on the rationale behind specific implementation choices.
-- No source code or requirements were modified during the creation of this document.
+---
+
+## TD-32: Abstract DataStorage base class
+
+- **Decision ID:** TD-32
+- **Related day:** Day 6
+- **Context:** Day 6 requires asynchronous storage of crawled data in multiple formats (JSON, CSV, database) with a unified interface.
+- **Decision:** Create `DataStorage` as an abstract base class with `async save(data: dict)` and `async close()` abstract methods.
+- **Reason:** Provides a common interface so `AsyncCrawler` can work with any storage backend without knowing implementation details; enables easy addition of new storage formats.
+- **Alternatives:** Concrete storage class with format parameter; protocol/structural typing.
+- **Consequences:** All storage backends must inherit from `DataStorage`; `AsyncCrawler` accepts `DataStorage | None` as optional constructor parameter.
+- **Status:** Accepted
+- **Evidence:** [`src/storage/data_storage.py:1-28`](src/storage/data_storage.py:1-28), [`src/crawler.py:42`](src/crawler.py:42)
+
+---
+
+## TD-33: CrawlResult TypedDict for data structure
+
+- **Decision ID:** TD-33
+- **Related day:** Day 6
+- **Context:** Day 6 requirement 6 asks for a standardized data structure for stored crawled data.
+- **Decision:** Define `CrawlResult` as a `TypedDict` with fields: `url`, `title`, `text`, `links`, `metadata`, `crawled_at`, `status_code`, `content_type`.
+- **Reason:** Provides type safety and documentation for the expected shape of crawled page data; matches the structure returned by `fetch_and_parse()`.
+- **Alternatives:** Plain `dict` without typing; `dataclass`; Pydantic model.
+- **Consequences:** Storage classes accept `dict[str, Any]` but the expected shape is documented via `CrawlResult`; callers can use `CrawlResult` for type hints.
+- **Status:** Accepted
+- **Evidence:** [`src/storage/models.py:1-13`](src/storage/models.py:1-13)
+
+---
+
+## TD-34: JSONStorage with JSONL format and buffered writes
+
+- **Decision ID:** TD-34
+- **Related day:** Day 6
+- **Context:** Day 6 requirement 3 asks for JSON storage using `aiofiles` with formatted output and line-by-line writing for large data volumes.
+- **Decision:** `JSONStorage` writes each record as a single JSON line (JSONL format) to a file, using `aiofiles` for async I/O; records are buffered in memory and flushed when the buffer reaches `flush_size` (default 100) or on `close()`/`flush()`.
+- **Reason:** JSONL format allows appending without rewriting the whole file; buffering reduces disk I/O; `aiofiles` prevents blocking the event loop.
+- **Alternatives:** Write a single JSON array (requires rewriting on each append); write synchronously (blocks event loop); no buffering (one write per record).
+- **Consequences:** File contains one JSON object per line; partial data may be lost on crash before flush; `flush_size` trades memory for I/O frequency.
+- **Status:** Accepted
+- **Evidence:** [`src/storage/json_storage.py:11-105`](src/storage/json_storage.py:11-105)
+
+---
+
+## TD-35: CSVStorage with auto-detected headers and buffered writes
+
+- **Decision ID:** TD-35
+- **Related day:** Day 6
+- **Context:** Day 6 requirement 4 asks for CSV storage with automatic header detection, async row writing, encoding support, and special character handling.
+- **Decision:** `CSVStorage` buffers rows in memory, auto-detects fieldnames from the first record (or uses explicit `fieldnames`), writes header on first flush, uses `aiofiles` for async I/O, and relies on `csv.DictWriter` for proper escaping of special characters.
+- **Reason:** Auto-detected headers reduce configuration; buffering reduces disk I/O; `csv.DictWriter` handles quoting/escaping correctly; `aiofiles` prevents blocking.
+- **Alternatives:** Write each row immediately (more I/O); require explicit fieldnames always; use pandas for CSV writing.
+- **Consequences:** Header is written on first flush regardless of whether fieldnames were provided; extra keys in records are ignored (`extrasaction="ignore"`); file is appended to on each flush.
+- **Status:** Accepted
+- **Evidence:** [`src/storage/csv_storage.py:12-129`](src/storage/csv_storage.py:12-129)
+
+---
+
+## TD-36: PostgreSQLStorage with connection pool and batch inserts
+
+- **Decision ID:** TD-36
+- **Related day:** Day 6
+- **Context:** Day 6 requirement 5 asks for database storage with `init_db`, `save`, async driver, batch inserts, and indexes.
+- **Decision:** `PostgreSQLStorage` uses `asyncpg` with a connection pool; `init_db()` creates the `crawl_results` table matching `CrawlResult` structure plus indexes on `url` and `crawled_at`; records are buffered and inserted in batches via `executemany` when the buffer reaches `batch_size` or on `close()`.
+- **Reason:** `asyncpg` is a high-performance async PostgreSQL driver; connection pool enables concurrent access; batch inserts reduce round-trips; indexes support fast lookups.
+- **Alternatives:** `aiosqlite` for SQLite; synchronous `psycopg2` (blocks event loop); no batching (one insert per record).
+- **Consequences:** Requires a running PostgreSQL server; `asyncpg` is an additional dependency; failed batches are re-queued for retry on next save; `init_db()` must be called before `save()`.
+- **Status:** Accepted
+- **Evidence:** [`src/storage/postgresql_storage.py:10-182`](src/storage/postgresql_storage.py:10-182), [`requirements.txt`](requirements.txt:7)
+
+---
+
+## TD-37: Storage integration in AsyncCrawler and CrawlEngine
+
+- **Decision ID:** TD-37
+- **Related day:** Day 6
+- **Context:** Day 6 requirement 7 asks to integrate storage with `AsyncCrawler` with automatic saving after each page is processed.
+- **Decision:** `AsyncCrawler` accepts an optional `storage: DataStorage | None` parameter; `CrawlEngine._process_url()` calls `self._crawler.storage.save(parsed)` after successfully storing a result in memory; `AsyncCrawler.close()` calls `storage.close()` to flush remaining buffered records.
+- **Reason:** Automatic saving ensures data is persisted as pages are crawled; errors in storage are caught and logged without breaking the crawl; `close()` ensures buffers are flushed on shutdown.
+- **Alternatives:** Save only at end of crawl; save in `AsyncCrawler.fetch_and_parse()` instead of `CrawlEngine`; no storage integration (manual saving by caller).
+- **Consequences:** Storage errors are logged via `error_logger` and do not interrupt crawling; `storage.close()` is called from `AsyncCrawler.close()`; `CrawlEngine` depends on `AsyncCrawler.storage` attribute.
+- **Status:** Accepted
+- **Evidence:** [`src/crawler.py:42, 80`](src/crawler.py:42, 80), [`src/crawler.py:154-158`](src/crawler.py:154-158), [`src/engine/crawl_engine.py:148-155`](src/engine/crawl_engine.py:148-155)
+
+---
+
+## TD-38: Storage error handling — fail-open with logging
+
+- **Decision ID:** TD-38
+- **Related day:** Day 6
+- **Context:** Day 6 requirement 8 asks to handle storage errors without crashing the crawler.
+- **Decision:** All storage `save()` methods catch exceptions internally, log via `error_logger`, and continue execution; `CrawlEngine._process_url()` wraps `storage.save()` in a try/except that logs errors but does not re-raise; `AsyncCrawler.close()` calls `storage.close()` which also catches and logs errors.
+- **Reason:** Storage failures (disk full, DB unreachable, permission errors) must not prevent crawling; errors are logged for observability; crawler continues operating even if storage is temporarily unavailable.
+- **Alternatives:** Propagate storage errors to stop the crawl; retry storage writes with backoff; silent failure without logging.
+- **Consequences:** Crawler is resilient to storage failures; some data may be lost if storage is down; errors are visible in logs for debugging.
+- **Status:** Accepted
+- **Evidence:** [`src/storage/json_storage.py:71-76`](src/storage/json_storage.py:71-76), [`src/storage/csv_storage.py:69-74`](src/storage/csv_storage.py:69-74), [`src/storage/postgresql_storage.py:118-123, 159-167`](src/storage/postgresql_storage.py:118-123, 159-167), [`src/engine/crawl_engine.py:149-155`](src/engine/crawl_engine.py:149-155)
