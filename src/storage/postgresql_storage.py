@@ -115,7 +115,7 @@ class PostgreSQLStorage(DataStorage):
                 self._batch.append(data)
                 if len(self._batch) >= self.batch_size:
                     await self._flush_batch()
-        except Exception as exc:  # noqa: BLE001 — storage errors must not crash the crawler
+        except Exception as exc:
             error_logger.error(
                 "PostgreSQLStorage: failed to save data for %s: %s",
                 data.get("url", "<unknown>"),
@@ -156,7 +156,7 @@ class PostgreSQLStorage(DataStorage):
                         for row in batch
                     ],
                 )
-        except Exception as exc:  # noqa: BLE001 — log and discard batch on failure
+        except Exception as exc:
             error_logger.error(
                 "PostgreSQLStorage: batch insert of %d records failed: %s",
                 len(batch),
@@ -172,7 +172,7 @@ class PostgreSQLStorage(DataStorage):
             async with self._batch_lock:
                 if self._batch:
                     await self._flush_batch()
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             error_logger.error(
                 "PostgreSQLStorage: failed to flush batch on close: %s", exc
                 )

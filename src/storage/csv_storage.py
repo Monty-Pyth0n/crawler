@@ -1,12 +1,3 @@
-"""CSV storage backend using :mod:`aiofiles` and :mod:`csv`.
-
-Writes crawled page data as CSV rows. Headers are auto-detected from the
-first record written and subsequent rows use the same column order. Records
-are buffered and flushed in batches to reduce file open/write cycles.
-Uses :mod:`csv.writer` for proper handling of special characters (quotes,
-commas, newlines) and :mod:`aiofiles` for non-blocking file I/O.
-"""
-
 import asyncio
 import csv
 import io
@@ -75,7 +66,7 @@ class CSVStorage(DataStorage):
 
             if buffer_to_flush is not None:
                 await self._flush_locked(buffer_to_flush)
-        except Exception as exc:  # noqa: BLE001 — storage errors must not crash the crawler
+        except Exception as exc:
             error_logger.error(
                 "CSVStorage: failed to save data for %s: %s",
                 data.get("url", "<unknown>"),
@@ -124,7 +115,7 @@ class CSVStorage(DataStorage):
         if buffer_to_flush:
             try:
                 await self._flush_locked(buffer_to_flush)
-            except Exception as exc:  # noqa: BLE001 — storage errors must not crash the crawler
+            except Exception as exc:
                 error_logger.error(
                     "CSVStorage: failed to flush buffer: %s", exc
                 )

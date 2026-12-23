@@ -1,10 +1,3 @@
-"""JSON Lines (JSONL) storage backend using :mod:`aiofiles`.
-
-Writes one JSON object per line to a file, appending asynchronously. Records
-are buffered and flushed in batches to reduce the number of file open/write
-cycles, improving write throughput under high concurrency.
-"""
-
 import asyncio
 import json
 from typing import Any
@@ -75,7 +68,7 @@ class JSONStorage(DataStorage):
 
             if buffer_to_flush is not None:
                 await self._flush_locked(buffer_to_flush)
-        except Exception as exc:  # noqa: BLE001 — storage errors must not crash the crawler
+        except Exception as exc:
             error_logger.error(
                 "JSONStorage: failed to save data for %s: %s",
                 data.get("url", "<unknown>"),
@@ -98,7 +91,7 @@ class JSONStorage(DataStorage):
         if buffer_to_flush:
             try:
                 await self._flush_locked(buffer_to_flush)
-            except Exception as exc:  # noqa: BLE001 — storage errors must not crash the crawler
+            except Exception as exc:
                 error_logger.error(
                     "JSONStorage: failed to flush buffer: %s", exc
                 )
