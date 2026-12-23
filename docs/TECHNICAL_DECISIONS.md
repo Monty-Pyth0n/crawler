@@ -1,6 +1,6 @@
-# Technical Decisions: Asynchronous Web Crawler (Days 1–4)
+# Technical Decisions: Asynchronous Web Crawler (Days 1–5)
 
-This document records significant technical decisions made during the implementation of Days 1–4. Each decision includes its context, rationale, alternatives (if known), consequences, and status.
+This document records significant technical decisions made during the implementation of Days 1–5. Each decision includes its context, rationale, alternatives (if known), consequences, and status.
 
 ---
 
@@ -296,6 +296,132 @@ This document records significant technical decisions made during the implementa
 - **Consequences:** `src/utilis.py` serves as the single source for URL and result processing; other modules import from `src.utilis`; simplifies testing and future enhancements.
 - **Status:** Accepted
 - **Evidence:** [`src/utilis.py:1-150`](src/utilis.py:1-150)
+
+---
+
+## TD-23: HttpClient as the async HTTP client wrapper
+
+- **Decision ID:** TD-23
+- **Related day:** Day 5
+- **Context:** `AsyncCrawler` previously managed `aiohttp.ClientSession` directly. Day 5 requires status-code-aware error classification and automatic retries.
+- **Decision:** Create `HttpClient` class wrapping `aiohttp.ClientSession`, classifying HTTP status codes into `TransientError`/`PermanentError`/`HttpError`, and optionally delegating retry logic to `RetryStrategy`.
+- **Reason:** Separation of concerns: `AsyncCrawler` focuses on crawl orchestration while `HttpClient` handles HTTP specifics.
+- **Alternatives:** Keep direct `aiohttp` usage in `AsyncCrawler`; add error classification inline.
+- **Consequences:** `AsyncCrawler` no longer creates `aiohttp.ClientSession` directly; uses `self.http_client.get()` instead.
+- **Status:** Accepted
+- **Evidence:** [`src/http/http_client.py:29-191`](src/http/http_client.py:29-191), [`src/crawler.py:47-51`](src/crawler.py:47-51)
+
+---
+
+## TD-24: Status-code-aware error classification in HttpClient
+
+- **Decision ID:** TD-24
+- **Related day:** Day 5
+- **Context:** HTTP responses with different status codes require different handling.
+- **Decision:** `HttpClient._classify_response()` maps: 429/500/503 → `TransientError`, 401/403/404 → `PermanentError`, other 4xx/5xx → `HttpError`.
+- **Reason:** Enables `RetryStrategy` to retry only transient errors while failing fast on permanent errors.
+- **Alternatives:** Treat all 4xx/5xx as `HttpError`; treat all errors as retryable.
+- **Consequences:** Callers can distinguish retryable from non-retryable errors by exception type.
+- **Status:** Accepted
+- **Evidence:** [`src/http/http_client.py:76-82`](src/http/http_client.py:76-82)
+
+---
+
+## TD-25: RetryStrategy with exponential backoff and per-type configuration
+
+- **Decision ID:** TD-25
+- **Related day:** Day 5
+- **Context:** Day 5 requires retry strategies with configurable error types, limits, and backoff.
+- **Decision:** `RetryStrategy` executes an awaitable callable with retries, exponential backoff (`backoff_factor ** attempt`), `retry_on` filter, and per-type `retry_config` overrides. Tracks statistics via `RetryStats`.
+- **Reason:** Flexible retry behavior with different limits/backoff per error type. Statistics enable observability.
+- **Alternatives:** `aioretry` library; fixed-delay retry; no retry.
+- **Consequences:** Retryable errors are retried with increasing delays. Permanent errors are not retried.
+- **Status:** Accepted
+- **Evidence:** [`src/http/retry_strategy.py:51-224`](src/http/retry_strategy.py:51-224)
+
+---
+
+## TD-26: CrawlerTimeoutError inherits from TransientError
+
+- **Decision ID:** TD-26
+- **Related day:** Day 5
+- **Context:** Mentor review noted that `CrawlerTimeoutError` did not inherit from `TransientError`, so timeouts were not retryable.
+- **Decision:** Changed `CrawlerTimeoutError` to inherit from `TransientError`, making timeouts eligible for retry by default.
+- **Reason:** Timeouts are transient network conditions that often succeed on retry.
+- **Alternatives:** Keep as direct subclass of `HttpError`; add timeout to `retry_on` explicitly in each `RetryStrategy`.
+- **Consequences:** `RetryStrategy` with `retry_on=[TransientError]` or `retry_on=None` will now retry `CrawlerTimeoutError`.
+- **Status:** Accepted
+- **Evidence:** [`src/exceptions.py:21-23`](src/exceptions.py:21-23)
+
+---
+
+## TD-27: CircuitBreaker with per-domain CLOSED/OPEN/HALF_OPEN states
+
+- **Decision ID:** TD-27
+- **Related day:** Day 5
+- **Context:** Day 5 requirement 7 asks for a circuit breaker tracking error rates per domain.
+- **Decision:** `CircuitBreaker` implements three-state pattern (CLOSED/OPEN/HALF_OPEN) with per-domain state tracking. Failure threshold opens circuit; recovery timeout enables HALF_OPEN probe.
+- **Reason:** Prevents cascading failures to already-failing domains. Automatic recovery allows self-healing.
+- **Alternatives:** No circuit breaker; simple error-count blocking without state machine.
+- **Consequences:** Domains with high error rates are temporarily blocked. `CircuitBreakerOpenError` raised for blocked requests.
+- **Status:** Accepted
+- **Evidence:** [`src/http/circuit_breaker.py:32-267`](src/http/circuit_breaker.py:32-267)
+
+---
+
+## TD-28: PolitenessManager encapsulating rate limiting, robots.txt, user-agent, delays
+
+- **Decision ID:** TD-28
+- **Related day:** Day 4 (refined in Day 5)
+- **Context:** Politeness concerns were mixed with crawl logic in `AsyncCrawler`.
+- **Decision:** `PolitenessManager` encapsulates `RateLimiter`, `RobotsParser`, user-agent rotation, `min_delay`, `jitter`, crawl-delay, exponential backoff from error count, and monitoring statistics.
+- **Reason:** Centralizes politeness logic; `AsyncCrawler` delegates to `self.politeness`. Independently testable.
+- **Alternatives:** Keep politeness logic scattered in `AsyncCrawler`.
+- **Consequences:** `AsyncCrawler` constructor creates `PolitenessManager` internally; all politeness calls go through `self.politeness.*`.
+- **Status:** Accepted
+- **Evidence:** [`src/politeness/politeness_manager.py:14-270`](src/politeness/politeness_manager.py:14-270), [`src/crawler.py:58-73`](src/crawler.py:58-73)
+
+---
+
+## TD-29: CrawlEngine with atomic max_pages slot reservation
+
+- **Decision ID:** TD-29
+- **Related day:** Day 3 (refined in Day 5)
+- **Context:** Mentor review found a race condition where multiple workers could pass the `max_pages` check simultaneously.
+- **Decision:** Extract crawl loop into `CrawlEngine` class. Workers atomically reserve a result slot via `asyncio.Condition` before processing. Failed requests release their slot.
+- **Reason:** Atomic slot reservation prevents exceeding `max_pages` under concurrent access. Decouples crawl loop from `AsyncCrawler`.
+- **Alternatives:** Keep crawl loop in `AsyncCrawler` with simple lock; use `asyncio.Semaphore(max_pages)`.
+- **Consequences:** `AsyncCrawler.crawl()` delegates to `CrawlEngine.run()`. `max_pages` limit is strictly enforced.
+- **Status:** Accepted
+- **Evidence:** [`src/engine/crawl_engine.py:18-235`](src/engine/crawl_engine.py:18-235)
+
+---
+
+## TD-30: Detailed error logging via error_logger in RetryStrategy
+
+- **Decision ID:** TD-30
+- **Related day:** Day 5
+- **Context:** Day 5 requirement 8 asks for detailed error logging (error type, URL, attempt, delay, final result).
+- **Decision:** `RetryStrategy` logs via `error_logger` on every attempt: warning on retry, error on giving up, info on success.
+- **Reason:** Observability into retry behavior without caller-side logging. Centralized error log.
+- **Alternatives:** No retry logging; logging only in `AsyncCrawler.fetch_url()`.
+- **Consequences:** All retry attempts are logged at appropriate levels.
+- **Status:** Accepted
+- **Evidence:** [`src/logger.py:10`](src/logger.py:10), [`src/http/retry_strategy.py:177-223`](src/http/retry_strategy.py:177-223)
+
+---
+
+## TD-31: Error statistics tracking via RetryStats
+
+- **Decision ID:** TD-31
+- **Related day:** Day 5
+- **Context:** Day 5 requirement 9 asks for error statistics (errors by type, successful retries, avg retry time, permanent error URLs).
+- **Decision:** `RetryStats` dataclass tracks attempt/error counts, per-type errors, successful retries, retry time, and permanent error URLs. `snapshot()` returns plain dict.
+- **Reason:** Enables monitoring and alerting on retry effectiveness.
+- **Alternatives:** No statistics; external metrics collection; simple counter only.
+- **Consequences:** Statistics available via `retry_strategy.stats.snapshot()` and included in `AsyncCrawler.get_monitoring_stats()`.
+- **Status:** Accepted
+- **Evidence:** [`src/http/retry_strategy.py:17-48`](src/http/retry_strategy.py:17-48), [`src/crawler.py:204-208`](src/crawler.py:204-208)
 
 ---
 
