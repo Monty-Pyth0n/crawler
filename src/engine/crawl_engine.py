@@ -6,7 +6,7 @@ from urllib.parse import urlparse
 if TYPE_CHECKING:
     from ..crawler import AsyncCrawler
 
-from ..logger import crawler_logger
+from ..logger import crawler_logger, error_logger
 from ..utilis import display_progress, display_summary, url_allowed
 from .crawler_queue import CrawlerQueue
 from .semaphore_manager import SemaphoreManager
@@ -144,6 +144,15 @@ class CrawlEngine:
                     max_pages_reached.set()
                     slot_condition.notify_all()
                 _log_progress()
+
+            # Save to storage (day 6) — errors must not break the crawl
+            if self._crawler.storage is not None:
+                try:
+                    await self._crawler.storage.save(parsed)
+                except Exception as exc:  # noqa: BLE001 — storage errors must not crash the crawler
+                    error_logger.error(
+                        "Storage save failed for %s: %s", url, exc
+                    )
 
             if depth < max_depth and not max_pages_reached.is_set():
                 for link in parsed["links"]:

@@ -19,6 +19,7 @@ from .parsing.html_parser import HTMLParser
 from .politeness.politeness_manager import PolitenessManager
 from .politeness.rate_limiter import RateLimiter
 from .politeness.robots_parser import RobotsParser
+from .storage.data_storage import DataStorage
 
 # ======================================
 # Day 1: Basic Asynchronous HTTP Client
@@ -38,6 +39,7 @@ class AsyncCrawler:
         jitter: float = 0.0,
         retry_strategy: RetryStrategy | None = None,
         circuit_breaker: CircuitBreaker | None = None,
+        storage: DataStorage | None = None,
     ):
         self.max_concurrent = max_concurrent
         self._semaphore = asyncio.Semaphore(max_concurrent)
@@ -74,6 +76,8 @@ class AsyncCrawler:
         # Retry strategy and Circuit breaker (day 5)
         self.retry_strategy: RetryStrategy | None = retry_strategy
         self.circuit_breaker: CircuitBreaker | None = circuit_breaker
+        # Storage (day 6)
+        self.storage: DataStorage | None = storage
 
 
     async def fetch_url(self, url: str) -> str:
@@ -150,6 +154,8 @@ class AsyncCrawler:
     async def close(self) -> None:
         """Close the crawler and its resources."""
         await self.http_client.close()
+        if self.storage is not None:
+            await self.storage.close()
         if self.politeness.robots_parser is not None:
             close_method = getattr(
                 self.politeness.robots_parser, "close", None
