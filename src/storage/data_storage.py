@@ -1,10 +1,3 @@
-"""Abstract base class for data storage backends.
-
-Defines the interface that all storage implementations (JSON, CSV, SQLite,
-etc.) must follow. Concrete subclasses implement :meth:`save` and
-:meth:`close` for their specific storage format.
-"""
-
 from abc import ABC, abstractmethod
 from typing import Any
 

@@ -1,11 +1,3 @@
-"""JSON Lines (JSONL) storage backend using :mod:`aiofiles`.
-
-Writes one JSON object per line to a file, appending asynchronously. Each
-:meth:`save` call opens the file in append mode, writes a single formatted
-JSON line, and closes the file — keeping writes non-blocking and safe for
-concurrent use.
-"""
-
 import json
 from typing import Any
 
