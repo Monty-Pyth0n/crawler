@@ -6,6 +6,7 @@ from demos import (
     demo_day3,
     demo_day4,
     demo_day5,
+    demo_day6,
 )
 
 
@@ -21,6 +22,7 @@ async def main() -> None:
     await demo_day3()
     await demo_day4()
     await demo_day5()
+    await demo_day6()
 
 
 if __name__ == "__main__":
