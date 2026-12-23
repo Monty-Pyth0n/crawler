@@ -195,7 +195,8 @@ Executes the crawl loop, decoupled from `AsyncCrawler`. Holds all state and logi
 - Slot reservation: before processing each URL, a worker atomically reserves a result slot via `asyncio.Condition`; this prevents exceeding `max_pages` under concurrent access
 - Workers release reserved slots when a URL fails to produce a result, allowing other workers to proceed
 - Crawl stopping event wakes all waiting workers when `max_pages` is reached
-- Robots parser is lazily created when `respect_robots=True`
+- Robots parser is lazily created when `respect_robots=True`
+
 
 ### 3.5 HTMLParser
 
