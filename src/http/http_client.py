@@ -86,8 +86,8 @@ class HttpClient:
         method: str,
         url: str,
         **kwargs: Any,
-    ) -> str:
-        """Perform a single HTTP request and return the response text.
+    ) -> tuple[str, int, str]:
+        """Perform a single HTTP request and return (text, status, content_type).
 
         Raises:
             TransientError: for retryable status codes (429, 500, 503).
@@ -99,13 +99,19 @@ class HttpClient:
         session = await self.get_session()
         try:
             async with session.request(method, url, **kwargs) as response:
+                content_type = response.headers.get("Content-Type", "")
+
                 if response.status >= 400:
                     exc_class = self._classify_response(response.status)
                     body = await response.text()
                     raise exc_class(
                         f"HTTP {response.status} for {url}: {body}"
                     )
-                return await response.text()
+                return (
+                    await response.text(),
+                    response.status,
+                    content_type
+                )
         except asyncio.TimeoutError as exc:
             crawler_logger.error(f"Timeout for {url}: {type(exc).__name__}")
             raise CrawlerTimeoutError(f"Timeout for {url}: {exc}") from exc
@@ -117,22 +123,24 @@ class HttpClient:
         self,
         method: str,
         url: str,
+        with_info: bool = False,
         **kwargs: Any,
-    ) -> str:
-        """Perform an HTTP request with optional retry logic.
+    ) -> str | tuple[str, int, str]:
+        """Perform an HTTP request and return body, status, and content-type.
 
         If a :class:`RetryStrategy` is configured, transient errors are
         retried according to the strategy. Permanent errors are raised
-        immediately without retry. On each retry attempt the request timeout
-        is increased to give slow responses more time to complete.
+        immediately without retry.
 
         Args:
             method: HTTP method (e.g. ``"GET"``, ``"POST"``).
             url: Target URL.
+            with_info: Result format (default=False — return only HTML)
             **kwargs: Additional arguments passed to ``session.request``.
 
         Returns:
-            The response body as text.
+            ``response_text``
+            or a tuple of ``(response_text, status_code, content_type)``.
 
         Raises:
             CrawlerError: On HTTP error, timeout, or network failure.
@@ -149,7 +157,7 @@ class HttpClient:
             self._timeout.total if self._timeout.total is not None else 30
         )
 
-        async def _single_request(**inner_kwargs: Any) -> str:
+        async def _single_request(**inner_kwargs: Any) -> tuple[str, int, str]:
             """Perform a single HTTP request, applying retry logic if configured."""
             nonlocal attempt
             merged = dict(kwargs)
@@ -167,19 +175,31 @@ class HttpClient:
 
         if self.retry_strategy is None:
             return await _single_request()
-        return await self.retry_strategy.execute_with_retry(_single_request)
+        else:
+            # (response_text, status_code, content_type)
+            result = await self.retry_strategy.execute_with_retry(_single_request)
 
-    async def get(self, url: str, **kwargs: Any) -> str:
-        """Perform a GET request.
+        return result if with_info else result[0]
+
+    async def get(
+            self,
+            url: str,
+            with_info: bool = False,
+            **kwargs: Any,
+    ) -> str | tuple[str, int, str]:
+        """Perform a GET request and return body, status, and content-type.
 
         Args:
             url: Target URL.
+            with_info: Result format (default=False — return only HTML)
             **kwargs: Additional arguments passed to ``session.request``.
 
         Returns:
-            The response body as text.
+            ``response_text``
+            or a tuple of ``(response_text, status_code, content_type)``.
         """
-        return await self.request("GET", url, **kwargs)
+        return await self.request("GET", url, with_info=with_info, **kwargs)
+
 
     async def close(self) -> None:
         """Close the underlying session if this client owns it."""

@@ -1,7 +1,8 @@
 import asyncio
 import inspect
 import ssl
-from typing import Any
+from datetime import datetime, timezone
+from typing import Any, Literal, overload
 from urllib.parse import urlparse
 
 from .engine.crawl_engine import CrawlEngine
@@ -80,9 +81,29 @@ class AsyncCrawler:
         self.storage: DataStorage | None = storage
 
 
-    async def fetch_url(self, url: str) -> str:
-        """Fetch a single URL asynchronously, applying politeness rules
-        and circuit breaker if configured."""
+    # Overloads were added so that the linter doesn’t complain
+    # in the `fetch_urls` function about fetch_url (day 6)
+    @overload
+    async def fetch_url(
+        self, url: str, *, with_info: Literal[False] = False
+    ) -> str:
+        pass
+
+    @overload
+    async def fetch_url(
+        self, url: str, *, with_info: Literal[True]
+    ) -> tuple[str, int, str]:
+        pass
+
+    async def fetch_url(
+        self,
+        url: str,
+        with_info: bool = False, # result format (day 6)
+    ) -> str | tuple[str, int, str]:
+        """Fetch a single URL and return `html` or `(html, status_code, content_type)`.
+
+        Applies politeness rules and circuit breaker if configured.
+        """
         async with self._semaphore:
             domain = urlparse(url).netloc
             user_agent = await self.politeness.get_user_agent()
@@ -108,11 +129,12 @@ class AsyncCrawler:
 
             crawler_logger.info(f"Starting download: {url} (User-Agent: {user_agent})")
 
-            async def request() -> str:
+            async def request() -> str | tuple[str, int, str]:
                 """Perform a HTTP request via HttpClient."""
                 return await self.http_client.get(
                     url,
                     headers={"User-Agent": user_agent},
+                    with_info=with_info,
                 )
 
             try:
@@ -168,8 +190,12 @@ class AsyncCrawler:
 
     # add from day 2: HTML Parsing and Data Extraction
     async def fetch_and_parse(self, url: str) -> dict[str, Any]:
-        """Fetch a URL and parse its HTML content, returning structured data."""
-        html = await self.fetch_url(url)
+        """Fetch a URL and parse its HTML content, returning structured data.
+
+        Includes the mandatory day-6 fields: ``crawled_at``, ``status_code``
+        and ``content_type``.
+        """
+        html, status_code, content_type = await self.fetch_url(url, with_info=True)
         parsed = await self._parser.parse_html(html, url)
         return {
             "url": url,
@@ -177,6 +203,9 @@ class AsyncCrawler:
             "text": parsed["text"],
             "links": parsed["links"],
             "metadata": parsed["metadata"],
+            "crawled_at": datetime.now(timezone.utc),
+            "status_code": status_code,
+            "content_type": content_type,
         }
 
 
