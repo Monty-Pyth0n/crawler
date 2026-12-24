@@ -1,11 +1,19 @@
 import asyncio
 import json
+from datetime import datetime
 from typing import Any
 
 import aiofiles
 
 from ..logger import error_logger
 from .data_storage import DataStorage
+
+
+def _json_default(obj: Any) -> str:
+    """JSON serializer for objects not serializable by default json code."""
+    if isinstance(obj, datetime):
+        return obj.isoformat()
+    raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
 
 
 class JSONStorage(DataStorage):
@@ -57,6 +65,7 @@ class JSONStorage(DataStorage):
                 data,
                 indent=self.indent,
                 ensure_ascii=self.ensure_ascii,
+                default=_json_default,
             )
 
             async with self._lock:
