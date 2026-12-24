@@ -200,10 +200,16 @@ class CrawlEngine:
 
                     depth = queue.get_url_depth(url)
 
-                    await _process_url(url, depth)
-
-                    # Successful processing consumes the reserved slot.
-                    reserved_slot = False
+                    try:
+                        await _process_url(url, depth)
+                    except Exception:
+                        # Release the reserved slot and
+                        # continue to the next URL instead of killing the
+                        # worker (fixes the "error stops the crawl" bug).
+                        pass
+                    else:
+                        # Successful processing consumes the reserved slot.
+                        reserved_slot = False
 
                 finally:
                     if semaphore_acquired:
