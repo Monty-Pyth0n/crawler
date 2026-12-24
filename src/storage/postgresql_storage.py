@@ -1,4 +1,5 @@
 import asyncio
+import json
 from typing import Any
 
 import asyncpg
@@ -103,13 +104,15 @@ class PostgreSQLStorage(DataStorage):
         """Save a single data record to PostgreSQL.
 
         Records are buffered and inserted in batches of :attr:`batch_size`.
-        If the database is unavailable or an insert fails, the error is
-        logged and execution continues — the crawler is not interrupted.
+        The table schema is initialized before the first write. If the
+        database is unavailable or an insert fails, the error is logged
+        and execution continues — the crawler is not interrupted.
 
         Args:
             data: A dictionary containing the crawled page data.
         """
         try:
+            await self.init_db()
             await self._ensure_pool()
             async with self._batch_lock:
                 self._batch.append(data)
@@ -148,7 +151,9 @@ class PostgreSQLStorage(DataStorage):
                             row.get("title"),
                             row.get("text"),
                             row.get("links", []),
-                            row.get("metadata"),
+                            json.dumps(row.get("metadata", {}), ensure_ascii=False)
+                            if row.get("metadata") is not None
+                            else None,
                             row.get("crawled_at"),
                             row.get("status_code"),
                             row.get("content_type"),
@@ -163,8 +168,8 @@ class PostgreSQLStorage(DataStorage):
                 exc,
             )
             # Re-queue the failed batch so it can be retried on next save.
-            async with self._batch_lock:
-                self._batch = batch + self._batch
+            # Caller already holds _batch_lock, so do not acquire it again.
+            self._batch = batch + self._batch
 
     async def close(self) -> None:
         """Flush any remaining buffered records and close the connection pool."""
