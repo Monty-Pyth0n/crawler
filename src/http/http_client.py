@@ -178,7 +178,9 @@ class HttpClient:
             return await _single_request()
         else:
             # (response_text, status_code, content_type)
-            result = await self.retry_strategy.execute_with_retry(_single_request)
+            result = await self.retry_strategy.execute_with_retry(
+                _single_request, url=url
+            )
 
         return result if with_info else result[0]
 

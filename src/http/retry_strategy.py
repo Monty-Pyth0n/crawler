@@ -93,6 +93,9 @@ class RetryStrategy:
 
     def _should_retry(self, exc: BaseException) -> bool:
         """Return True if ``exc`` should trigger another attempt."""
+        # Permanent errors must never be retried, regardless of configuration.
+        if isinstance(exc, PermanentError):
+            return False
         if self.retry_on is None:
             return True
         retry_on = self.retry_on
@@ -123,6 +126,7 @@ class RetryStrategy:
         self,
         coro: Callable[..., Awaitable[T]],
         *args: Any,
+        url: str = "",
         **kwargs: Any,
     ) -> T:
         """Execute ``coro(*args, **kwargs)`` with retries and exponential backoff.
@@ -136,6 +140,7 @@ class RetryStrategy:
         Args:
             coro: Async callable to execute.
             *args: Positional arguments passed to ``coro``.
+            url: Explicit URL for error logging and permanent-error tracking.
             **kwargs: Keyword arguments passed to ``coro``.
 
         Returns:
@@ -159,17 +164,6 @@ class RetryStrategy:
                 )
                 max_retries = self._max_retries_for(exc)
                 is_last_attempt = attempt >= max_retries
-                # Extract a URL from the call arguments, if present, for
-                # detailed error logging
-                url = next(
-                    (
-                        str(a)
-                        for a in args
-                        if isinstance(a, str)
-                        and a.startswith(("http://", "https://"))
-                    ),
-                    "",
-                )
                 if not self._should_retry(exc) or is_last_attempt:
                     if retries_for_current > 0:
                         # Exhausted without eventual success
@@ -203,15 +197,6 @@ class RetryStrategy:
                 attempt += 1
             else:
                 # Successful attempt — log final result
-                url = next(
-                    (
-                        str(a)
-                        for a in args
-                        if isinstance(a, str)
-                        and a.startswith(("http://", "https://"))
-                    ),
-                    "",
-                )
                 if retries_for_current > 0:
                     self.stats.successful_retries += 1
                     retries_for_current = 0
