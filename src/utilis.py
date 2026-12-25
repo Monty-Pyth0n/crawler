@@ -1,4 +1,7 @@
+import json
 import time
+from datetime import datetime
+from typing import Any
 from urllib.parse import urlparse
 
 # ======================================
@@ -59,3 +62,33 @@ def url_allowed(
         if not matched:
             return False
     return True
+
+# ======================================
+# Day 6: Data Storage and File Operations
+# ======================================
+
+def json_default(obj: Any) -> str:
+    """JSON serializer for objects not serializable by default json code."""
+    if isinstance(obj, datetime):
+        return obj.isoformat()
+    raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
+
+
+def format_json_line(
+    data: dict[str, Any],
+    *,
+    ensure_ascii: bool = False,
+    indent: int | None = None,
+) -> str:
+    """Serialize one record as a single JSON Lines entry (with trailing newline)."""
+    return json.dumps(
+        data,
+        default=json_default,
+        ensure_ascii=ensure_ascii,
+        indent=indent,
+    ) + "\n"
+
+
+def format_csv_row(data: dict[str, Any]) -> dict[str, Any]:
+    """Identity — CSVStorage serializes rows in its own _write_batch."""
+    return data

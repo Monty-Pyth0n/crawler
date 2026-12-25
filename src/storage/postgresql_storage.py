@@ -7,6 +7,9 @@ import asyncpg
 from ..logger import error_logger
 from .data_storage import DataStorage
 
+# ======================================
+# Day 6: Data Storage and File Operations
+# ======================================
 
 class PostgreSQLStorage(DataStorage):
     """Asynchronous PostgreSQL storage for crawled page data.

@@ -1,6 +1,9 @@
 from datetime import datetime
 from typing import TypedDict
 
+# ======================================
+# Day 6: Data Storage and File Operations
+# ======================================
 
 class CrawlResult(TypedDict):
     url: str
