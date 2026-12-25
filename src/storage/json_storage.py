@@ -29,7 +29,7 @@ class JSONStorage(BufferedDataStorage):
         self,
         filepath: str,
         ensure_ascii: bool = False,
-        indent: int | None = 2,
+        indent: int | None = None,
         flush_size: int = 100,
     ) -> None:
         self.filepath = filepath

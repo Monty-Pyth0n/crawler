@@ -1,5 +1,6 @@
 import csv
 import io
+import os
 from typing import Any
 
 import aiofiles
@@ -40,9 +41,12 @@ class CSVStorage(BufferedDataStorage):
         self.encoding = encoding
         self._fieldnames = list(fieldnames) if fieldnames is not None else None
 
-        # Header is written on first flush, regardless of whether fieldnames
-        # were provided in the constructor.
-        self._header_written = False
+        # Header is written on first flush, unless the file already exists
+        # and contains data (avoid duplicate headers on re-run).
+        self._header_written = (
+            os.path.exists(filepath)
+            and os.path.getsize(filepath) > 0
+        )
 
         super().__init__(
             formatter=format_csv_row,
