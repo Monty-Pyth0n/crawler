@@ -140,18 +140,20 @@ class AsyncCrawler:
             try:
                 if self.circuit_breaker is not None:
                     # Circuit breaker blocks domains with high error rates (day 5)
-                    return await self.circuit_breaker.call(
+                    result = await self.circuit_breaker.call(
                         domain,
                         request,
                     )
+                else:
+                    crawler_logger.info(f"Download completed: {url}")
+                    # Reset error count on success
+                    self.politeness.reset_error_count(domain)
+                    # Record request for monitoring (day 4)
+                    self.politeness.record_request(request_time)
 
-                crawler_logger.info(f"Download completed: {url}")
-                # Reset error count on success
-                self.politeness.reset_error_count(domain)
-                # Record request for monitoring (day 4)
-                self.politeness.record_request(request_time)
+                    result = await request()
 
-                return await request()
+                return result if with_info else result[0]
 
             except (HttpError, CrawlerTimeoutError, NetworkError):
                 self.politeness.increment_error_count(domain)

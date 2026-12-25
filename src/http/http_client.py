@@ -99,7 +99,8 @@ class HttpClient:
         session = await self.get_session()
         try:
             async with session.request(method, url, **kwargs) as response:
-                content_type = response.headers.get("Content-Type", "")
+                headers = getattr(response, "headers", {}) or {}
+                content_type = headers.get("Content-Type", "")
 
                 if response.status >= 400:
                     exc_class = self._classify_response(response.status)
